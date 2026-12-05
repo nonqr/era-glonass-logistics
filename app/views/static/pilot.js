@@ -10,8 +10,8 @@
     { address: "квартал Магистральный, 1", x: 67, y: 77, paths: ["M180 280 C288 291 350 321 434 344 S575 373 670 385", "M180 280 C257 310 316 398 401 414 S559 401 670 385"] },
   ];
   const options = [
-    { label: "Прямая трасса", departure: 14 * 60 + 30, flight: 28 },
-    { label: "Обход", departure: 13 * 60 + 40, flight: 31 },
+    { label: "Напрямую", departure: 14 * 60 + 30, flight: 28 },
+    { label: "В обход", departure: 13 * 60 + 40, flight: 31 },
   ];
   const deadline = 14 * 60 + 20;
   const handover = 6;
@@ -20,9 +20,11 @@
   let variant = 1;
 
   host.innerHTML = `<header class="atlas-title"><div><h1>Якутск <span>→</span> Нижний Бестях</h1></div></header>
-  <div class="atlas-layout"><section class="atlas-map" aria-label="Схема сети доставки">
-    <div class="atlas-map-head"><b>Карта рейса</b><a href="/rfmap">Погода зоны <span aria-hidden="true">↗</span></a></div>
-    <div class="terrain"><span class="map-key">1 логистический центр · 4 ПВЗ</span>
+  <div class="atlas-layout">
+    <section class="atlas-map" aria-label="Схема сети доставки">
+    <div class="atlas-map-head"><h2>Карта рейса</h2><a href="/rfmap">Погода <span aria-hidden="true">↗</span></a></div>
+      <div class="route-options" aria-label="Вариант рейса">${options.map((o,i)=>`<button type="button" data-route="${i}">${o.label}</button>`).join("")}</div>
+    <div class="terrain"><span class="map-key">1 центр · 4 ПВЗ</span>
     <svg class="flight-lines" viewBox="0 0 1000 500" preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <pattern id="blocks" width="42" height="28" patternUnits="userSpaceOnUse" patternTransform="rotate(-19)">
@@ -42,21 +44,26 @@
     <span class="base-pin"><i>ЛЦ</i><b>Якутск</b></span>
     <span class="aircraft" aria-hidden="true"><svg viewBox="0 0 44 44"><path d="m11 11 22 22m0-22L11 33" stroke="currentColor" stroke-width="4"/><rect x="17" y="14" width="10" height="16" rx="4" fill="currentColor"/>${[[10,10],[34,10],[10,34],[34,34]].map(([x,y])=>`<circle cx="${x}" cy="${y}" r="6" fill="none" stroke="currentColor" stroke-width="2"/>`).join("")}</svg></span>
     ${points.map((p,i)=>`<button type="button" class="pvz-pin" data-point="${i}" aria-label="ПВЗ ${i+1}, ${p.address}" style="left:${p.x}%;top:${p.y}%">${String(i+1).padStart(2,"0")}</button>`).join("")}
-    </div><div class="playback"><div class="flight-readout"><strong id="phase"></strong><output id="flight-clock"></output></div><progress id="elapsed" max="1" value="0" aria-label="Ход рейса"></progress></div>
-  </section>
-  <section class="waybill" aria-live="polite"><p class="waybill-kicker">Маршрутный лист <b id="ticket-id"></b></p>
-    <h2 id="point-address"></h2>
-    <div class="route-options" aria-label="Вариант рейса">${options.map((o,i)=>`<button type="button" data-route="${i}">${o.label}</button>`).join("")}</div>
-    <div class="ticket-result"><span>Срок выдачи <b>14:20</b></span><strong id="ticket-margin"></strong></div>
-    <p class="destination" id="route-note"></p>
-    <ol class="legs" aria-label="Этапы маршрута">
-      <li><b>Вылет из Якутска</b><time id="ticket-start"></time></li>
-      <li><b>Пересечение Лены</b><time id="ticket-crossing"></time></li>
-      <li><b>Посадка у ПВЗ</b><time id="ticket-arrival"></time></li>
-      <li><b>Передача груза</b><time id="ticket-end"></time></li>
-    </ol>
-    <p class="ticket-note">Модельный рейс · точки на схеме условные. Участие ПВЗ уточняется у РВБ.</p>
-  </section></div>`;
+    </div>
+    </section>
+    <section class="playback" aria-label="Ход рейса">
+      <div class="flight-readout"><strong id="phase" role="status"></strong><span id="flight-clock"></span></div>
+      <progress id="elapsed" max="1" value="0" aria-label="Ход рейса"></progress>
+      <ol class="legs" aria-label="Этапы маршрута">
+        <li><b>Вылет</b><time id="ticket-start"></time></li>
+        <li><b>Над Леной</b><time id="ticket-crossing"></time></li>
+        <li><b>Посадка</b><time id="ticket-arrival"></time></li>
+        <li><b>Передача груза</b><time id="ticket-end"></time></li>
+      </ol>
+    </section>
+    <section class="waybill" aria-labelledby="point-address">
+      <p class="waybill-kicker">Пункт выдачи <b id="ticket-id"></b></p>
+      <h2 id="point-address"></h2>
+      <div class="ticket-result"><strong id="ticket-margin"></strong><p>Выдать до <b>${clock(deadline)}</b></p></div>
+      <p class="destination" id="route-note"></p>
+      <p class="ticket-note">Демонстрационный рейс. Участие ПВЗ уточняется у РВБ.</p>
+    </section>
+  </div>`;
   const guide = host.querySelector(".flight-guide");
   const trace = host.querySelector(".flight-trace");
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -86,9 +93,10 @@
     for (let i = 0; i < legs.children.length; i++) {
       legs.children[i].classList.toggle("reached", elapsed > 0 && i <= step);
     }
-    phase.textContent = elapsed >= total ? "Груз передан" : elapsed >= flight ? "Передача в ПВЗ" :
-      elapsed === 0 ? "Выберите ПВЗ или трассу" : step === 0 ? "Вылет из Якутска" :
+    const status = elapsed >= total ? "Груз передан" : elapsed >= flight ? "Передача в ПВЗ" :
+      elapsed === 0 ? "Выберите ПВЗ или маршрут" : step === 0 ? "Вылет из Якутска" :
       fraction < crossing + .15 ? "Пересечение Лены" : "Подход к ПВЗ";
+    if (phase.textContent !== status) phase.textContent = status;
     drone.classList.toggle("flying", running && elapsed < flight);
     drone.classList.toggle("parked", elapsed === 0 || elapsed >= flight);
   }
@@ -130,7 +138,7 @@
     host.querySelector("#ticket-arrival").textContent = clock(arrival - handover);
     host.querySelector("#ticket-end").textContent=clock(arrival);
     const result=host.querySelector("#ticket-margin");
-    result.textContent=margin>=0 ? "Запас " + margin + " мин" : "Опоздание " + (-margin) + " мин";
+    result.textContent=margin >= 0 ? "Запас " + margin + " мин" : "Опоздание на " + (-margin) + " мин";
     result.parentElement.classList.toggle("late", margin < 0);
     host.querySelectorAll("[data-point]").forEach((b,i)=>b.setAttribute("aria-pressed",String(i===destination)));
     host.querySelectorAll("[data-route]").forEach((b,i)=>b.setAttribute("aria-pressed",String(i===variant)));
