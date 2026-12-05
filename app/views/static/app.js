@@ -39,6 +39,7 @@ function chip(status) {
 async function refreshAll() {
   if (location.pathname === "/supplier") {
     document.querySelector('[data-tab="supplier"]')?.click();
+    document.body.classList.add("supplier-view");
     el("order").hidden = false;
     el("pageTitle").textContent = "Кабинет поставщика";
     el("dispatcherTools").hidden = true;
@@ -74,24 +75,19 @@ function renderPlan() {
 function proposalCard(p) {
   const opt = p.option;
   const onTime = opt && opt.delivery_ready <= p.requested_by_utc;
-  let box = "";
-  if (!opt) {
-    box = `<div class="badbox">Подтверждённого варианта выдачи сейчас нет.<br>Причина: ${esc(p.conflict_reason || "—")}</div>`;
-  } else if (onTime) {
-    box = `<div class="explain">План: ${esc(opt.kind === "reserve" ? "воздушный резерв" : "штатный рейс")} ${esc(opt.slot_id)} · вылет ${hhmm(opt.departure)}Z · выдача ${hhmm(opt.delivery_ready)}Z${opt.reserve_cost_rub ? ` · резерв ${opt.reserve_cost_rub} ₽` : ""}</div>`;
-  } else {
-    box = `<div class="warnbox">Запрошенный срок ${hhmm(p.requested_by_utc)}Z недостижим. Ближайший выполнимый: ${hhmm(opt.delivery_ready)}Z (${esc(opt.slot_id)}).<br>Причина: ${esc(p.conflict_reason || "закрытие сектора")}</div>`;
-  }
-  const actions = opt && planView === "closure" ? `<div class="row">
-      <button class="btn-acc" data-book="${esc(p.request_id)}">Зафиксировать срок</button>
-    </div>` : "";
-  return `<div class="card">
-    <h3>${esc(p.request_id)} · ${opt ? hhmm(p.proposed_by_utc) + " UTC" : "без рейса"} ${opt ? (onTime ? '<span class="status-chip chip-ok">в срок</span>' : '<span class="status-chip chip-warn">перенос</span>') : '<span class="status-chip chip-bad">конфликт</span>'}</h3>
-    <div class="kv">
-      <span class="k">Запрос поставщика</span><span>выдача до ${hhmm(p.requested_by_utc)}Z (исходный, сохранён)</span>
-    </div>
-    ${box}${actions}
-  </div>`;
+  const request = S.state.requests.find(item => item.id === p.request_id);
+  const status = !opt ? ["bad", "Без рейса"] : onTime ? ["ok", "В срок"] : ["warn", "Перенос"];
+  const reason = p.conflict_reason ? `<p class="reason">${esc(p.conflict_reason)}</p>` : "";
+  const flight = opt ? `<p class="flight">${opt.kind === "reserve" ? "Воздушный резерв" : "Штатный рейс"} · ${esc(opt.slot_id)} · вылет ${hhmm(opt.departure)} UTC</p>` : "";
+  const action = opt && planView === "closure"
+    ? `<button class="btn-acc" data-book="${esc(p.request_id)}">Зафиксировать срок</button>` : "";
+  return `<article class="card">
+    <div class="record-head"><h3>${esc(p.request_id)}</h3><span class="status-chip chip-${status[0]}">${status[1]}</span></div>
+    ${request?.label ? `<p class="record-meta">${esc(request.label)}</p>` : ""}
+    <dl class="times"><div><dt>Запрошено до</dt><dd>${hhmm(p.requested_by_utc)}</dd></div>
+    <div><dt>Выдача по плану</dt><dd>${opt ? hhmm(p.proposed_by_utc) : "—"}</dd></div></dl>
+    ${flight}${reason}${action}
+  </article>`;
 }
 
 async function acceptProposal(rid) {
@@ -123,7 +119,7 @@ function renderQueue() {
     <div class="row"><input id="extraTime" aria-label="Вылет дополнительного рейса, UTC" type="time" value="08:58">
     <button id="extraRun">Рассчитать на копии</button></div>
     <div id="extraResult"></div></div>`;
-  q.innerHTML = "<h2>План выдачи</h2>" + cl + jf + notes + sim + strategies;
+  q.innerHTML = "<h2>План выдачи</h2>" + cl + `<details><summary>Обоснование плана</summary>${jf}${notes}${sim}</details><details><summary>Сравнение стратегий</summary>${strategies}</details>`;
   el("queue").insertAdjacentHTML("beforeend", extra);
   el("extraRun").onclick = () => runExtraWindow(el("extraTime").value);
 }
@@ -153,7 +149,7 @@ async function renderSupplier() {
   S.clock = st.clock;
   el("scenarioTime").textContent = hhmm(st.clock);
   const reqs = st.requests || [];
-  if (!reqs.length) { sp.innerHTML = "<p>Нет заявок поставщика.</p>"; return; }
+
   const cards = [];
   for (const r of reqs) {
     const det = await api(`/api/requests/${r.id}`);
@@ -163,20 +159,21 @@ async function renderSupplier() {
     const proposed = (S.plan && S.plan.closure.proposals || []).find(p => p.request_id === r.id);
     const edit = location.pathname === "/supplier" && !det.accepted_deadline_utc
       ? `<button type="button" data-edit="${esc(r.id)}">Изменить параметры</button>` : "";
-    cards.push(`<div class="card">${edit}
-      <h3>${esc(r.label || r.id)} (${(r.mass_g / 1000).toFixed(1)} кг) ${chip(r.status)}</h3>
-      <div class="kv">
-        <span class="k">Исходный запрос</span><span>выдача до ${hhmm(r.requested_by_utc)}Z</span>
-        <span class="k">Готовность груза</span><span>${hhmm(r.ready_at_utc)}Z</span>
-        <span class="k">Предложенный срок</span><span>${proposed ? hhmm(proposed.proposed_by_utc) + "Z" : "—"}</span>
-        <span class="k">Принятый срок</span><span>${det.accepted_deadline_utc ? hhmm(det.accepted_deadline_utc) + "Z" : (proposed && proposed.option ? "ожидает фиксации" : "—")}</span>
-      </div>
-      ${proposed && proposed.option ? `<div class="explain">${esc(proposed.option.explain)}${proposed.conflict_reason ? `<br>Причина: ${esc(proposed.conflict_reason)}` : ""}</div>` : ""}
-      ${hist ? `<small>История:</small><ul class="mono">${hist}</ul>` : ""}
-      ${evHtml ? `<small>События кабинета:</small><ul class="mono">${evHtml}</ul>` : ""}
-    </div>`);
+    const times = [
+      ["Готовность", r.ready_at_utc], ["Запрошено до", r.requested_by_utc],
+      ["Предложено", proposed?.proposed_by_utc], ["Подтверждено", det.accepted_deadline_utc],
+    ].filter(([, at]) => at);
+    cards.push(`<article class="card">
+      <div class="record-head"><h3>${esc(r.label || r.id)}</h3>${chip(r.status)}</div>
+      <p class="record-meta">${esc(r.id)} · ${Number(r.mass_g).toLocaleString("ru-RU")} г · ${esc(r.pickup_site_id)} → ${esc(r.drop_site_id)}</p>
+      <dl class="times">${times.map(([label, at]) => `<div><dt>${label}</dt><dd>${hhmm(at)}<small>Z</small></dd></div>`).join("")}</dl>
+      ${proposed?.option ? `<p class="flight">${esc(proposed.option.explain)}</p>` : ""}
+      ${proposed?.conflict_reason ? `<p class="reason">${esc(proposed.conflict_reason)}</p>` : ""}
+      <div class="record-actions">${edit}
+      ${hist || evHtml ? `<details><summary>История заявки</summary><ul>${hist}${evHtml}</ul></details>` : ""}</div>
+    </article>`);
   }
-  sp.innerHTML = `<h2>${location.pathname === "/supplier" ? "Мои заявки" : "Заявки поставщиков"}</h2>` + cards.join("");
+  sp.innerHTML = `<h2>${location.pathname === "/supplier" ? "Мои заявки" : "Заявки поставщиков"}</h2>` + (cards.join("") || "<p>Заявок пока нет.</p>");
 }
 
 // ---------- layers ----------
