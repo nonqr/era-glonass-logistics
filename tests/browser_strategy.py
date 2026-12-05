@@ -86,7 +86,7 @@ async def run_strategy(target, url, password):
         improvement = await js("G.ablation.improvement_pp")
         print(f"Ablation: {abl_levels} levels, improvement={improvement} pp")
         assert abl_levels == 6, f"Ожидалось 6 уровней абляции, получено {abl_levels}"
-        assert improvement >= 0, "Прирост не может быть отрицательным"
+        assert isinstance(improvement, (int, float)), "Эффект полной стратегии должен быть вычислен (знак не фиксируется)"
 
         # 6. Проверить вкладку абляции через switchTab
         await js("switchTab('ablation')")
@@ -94,6 +94,38 @@ async def run_strategy(target, url, password):
         rows = await js("document.querySelectorAll('#ablationTable tbody tr').length")
         print(f"Ablation table rows: {rows}")
         assert rows == 6, f"Таблица абляции: {rows} строк (ожидалось 6)"
+
+        # 6b. Сквозной сценарий: вкладка исполнения, KPI, смена погоды и недоступный борт
+        await js("switchTab('exec')")
+        await until("document.getElementById('tab-exec').classList.contains('active')", 10)
+        kpi_rows = await js("document.querySelectorAll('#kpiTable tbody tr').length")
+        cmp_rows = await js("document.querySelectorAll('#compareTable tbody tr').length")
+        class_rows = await js("document.querySelectorAll('#classTable tbody tr').length")
+        print(f"Exec tab: kpi rows={kpi_rows}, compare rows={cmp_rows}, class rows={class_rows}")
+        assert kpi_rows == 15, f"Ожидалось 15 KPI, получено {kpi_rows}"
+        assert cmp_rows >= 10 and class_rows == 3
+        calm_cycles = await js("G.ops.cycles")
+        calm_kg = await js("G.ops.delivered_kg")
+        assert await js("G.ops.delivered_kg === G.run.kpi.values.delivered_kg_month || "
+                        "Math.abs(G.ops.delivered_kg - G.run.kpi.values.delivered_kg_month) < 0.05")
+
+        await js("document.getElementById('weatherSel').value = 'storm'")
+        await js("runOptimize()")
+        await until("G.ops && G.run.inputs.weather.id === 'storm'", 200)
+        storm_cycles = await js("G.ops.cycles")
+        storm_plan = await js("G.decision.demand_satisfied_kg")
+        print(f"Weather propagation: calm cycles={calm_cycles}, storm cycles={storm_cycles}, storm plan kg={storm_plan}")
+        assert storm_cycles < calm_cycles, "Шторм должен сокращать число рейсов"
+        assert storm_plan < served, "Шторм должен сокращать плановый объём"
+
+        await js("document.getElementById('weatherSel').value = 'calm'")
+        await js("document.getElementById('assetOutSel').value = 'asset-s1'")
+        await js("runOptimize()")
+        await until("G.ops && G.run.inputs.unavailable_assets.length === 1", 200)
+        s1_cycles = await js("G.ops.assets.find(a => a.id === 'asset-s1').cycles")
+        print(f"Unavailable asset-s1 cycles: {s1_cycles}")
+        assert s1_cycles == 0, "Недоступный борт не должен выполнять рейсы"
+        await js("document.getElementById('assetOutSel').value = ''")
 
         # 7. Вкладка надёжности
         await js("switchTab('reliability')")

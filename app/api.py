@@ -636,8 +636,11 @@ from app.fixture_v3 import (
 )
 from app.demand import build_od_matrix, aggregate_demand, haversine_km
 from app.domain_v3 import DemandScenario, SolverStatus
-from app.network_opt import optimize_network, build_reachability, can_reach
-from app.economics_v3 import ablation_comparison, compute_kpi, baseline_decision
+from app import flight_model as fm
+from app.fixture_v3 import RIDGES
+from app.network_opt import PlanOptions, port_confirmed, type_usable_at
+from app.economics_v3 import ablation_comparison
+from app.pipeline import run_pipeline, weather_event, terrain_experiments
 from app.domain_v3 import weibull_conditional_failure, system_failure_prob
 
 
@@ -692,53 +695,68 @@ def v3_demands(
     }
 
 
+def _parse_scenario(value: str) -> DemandScenario:
+    try:
+        return DemandScenario(value)
+    except ValueError:
+        raise HTTPException(400, f"Неизвестный сценарий: {value}")
+
+
+def _weather_or_400(weather_id: str):
+    try:
+        return fm.get_weather(weather_id)
+    except KeyError as e:
+        raise HTTPException(400, str(e).strip("'\""))
+
+
+@app.get("/api/v3/weather-scenarios")
+def v3_weather_scenarios(user: str = Depends(dispatcher)):
+    return {"scenarios": [w.to_dict() for w in fm.WEATHER_SCENARIOS.values()],
+            "note": "Сценарные допущения, не прогноз."}
+
+
 @app.post("/api/v3/optimize")
-def v3_optimize(
-    body: dict,
-    user: str = Depends(dispatcher),
-):
-    """POST: {"budget_id": "budget-mid", "month": 7, "scenario": "base"}"""
+def v3_optimize(body: dict, user: str = Depends(dispatcher)):
+    """Сквозной расчёт: спрос → план сети → оперативное исполнение → KPI (+ честная базовая стратегия).
+
+    POST: {"budget_id", "month", "scenario", "weather_id", "small_weight", "min_share",
+           "unavailable_assets", "weather_change", "refine", "seed", "include_baseline"}
+    """
     budget_id = body.get("budget_id", "budget-mid")
-    month = int(body.get("month", 7))
-    scenario_str = body.get("scenario", "base")
     if budget_id not in BUDGET_BY_ID:
         raise HTTPException(400, f"Неизвестный бюджет: {budget_id}")
+    sc = _parse_scenario(body.get("scenario", "base"))
+    weather_id = body.get("weather_id", fm.DEFAULT_WEATHER_ID)
+    _weather_or_400(weather_id)
     try:
-        sc = DemandScenario(scenario_str)
-    except ValueError:
-        raise HTTPException(400, f"Неизвестный сценарий: {scenario_str}")
+        return run_pipeline(
+            budget=BUDGET_BY_ID[budget_id], month=int(body.get("month", 7)), scenario=sc, weather_id=weather_id,
+            small_weight=float(body.get("small_weight", 1.0)), min_share=body.get("min_share") or None,
+            unavailable_assets=body.get("unavailable_assets") or None, weather_change=body.get("weather_change"),
+            refine=bool(body.get("refine", False)), seed=int(body.get("seed", 0)),
+            include_baseline=bool(body.get("include_baseline", True)),
+            time_limit_s=float(body.get("time_limit_s", 30.0)))
+    except (TypeError, ValueError) as e:
+        raise HTTPException(400, f"Ошибка параметров: {e}")
 
-    budget = BUDGET_BY_ID[budget_id]
-    fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=month, scenario=sc)
-    decision = optimize_network(
-        "sakhalin-south", budget, PORT_CANDIDATES, AIRCRAFT_TYPES,
-        SETTLEMENTS, fc, EXISTING_FLEET,
-    )
-    kpi = compute_kpi(decision, PORT_CANDIDATES, AIRCRAFT_TYPES, SETTLEMENTS, fc)
-    # Дополняем данными портов
-    ports_detail = []
-    for pid in decision.selected_port_ids:
-        p = PORT_BY_ID.get(pid)
-        if p:
-            fleet = decision.fleet_plan.get(pid, {})
-            ports_detail.append({
-                "id": p.id,
-                "name": p.name,
-                "settlement_id": p.settlement_id,
-                "lat": p.lat,
-                "lng": p.lng,
-                "power": p.power_220v.value,
-                "can_charge": p.can_charge,
-                "fleet": fleet,
-            })
-    return {
-        "budget": budget.model_dump(),
-        "decision": decision.model_dump(),
-        "ports_detail": ports_detail,
-        "kpi": kpi.model_dump(),
-        "settlements": [s.model_dump() for s in SETTLEMENTS],
-        "note": "preview — не создаёт брони, не утверждает закупки.",
-    }
+
+@app.post("/api/v3/weather-event")
+def v3_weather_event(body: dict, user: str = Depends(dispatcher)):
+    """Смена погоды у действующего плана: обнаружение проблемных рейсов и пересчёт."""
+    budget_id = body.get("budget_id", "budget-mid")
+    if budget_id not in BUDGET_BY_ID:
+        raise HTTPException(400, f"Неизвестный бюджет: {budget_id}")
+    from_w, to_w = body.get("from_weather_id", "calm"), body.get("to_weather_id", "storm")
+    _weather_or_400(from_w), _weather_or_400(to_w)
+    return weather_event(budget=BUDGET_BY_ID[budget_id], month=int(body.get("month", 7)),
+                         scenario=_parse_scenario(body.get("scenario", "base")),
+                         from_weather_id=from_w, to_weather_id=to_w, seed=int(body.get("seed", 0)),
+                         small_weight=float(body.get("small_weight", 1.0)), min_share=body.get("min_share") or None)
+
+
+@app.get("/api/v3/terrain")
+def v3_terrain(user: str = Depends(dispatcher)):
+    return terrain_experiments()
 
 
 @app.get("/api/v3/ablation")
@@ -746,24 +764,24 @@ def v3_ablation(
     budget_id: str = Query("budget-mid"),
     month: int = Query(7, ge=1, le=12),
     scenario: str = Query("base"),
+    weather_id: str = Query(fm.DEFAULT_WEATHER_ID),
     user: str = Depends(dispatcher),
 ):
     if budget_id not in BUDGET_BY_ID:
         raise HTTPException(400, f"Неизвестный бюджет: {budget_id}")
-    try:
-        sc = DemandScenario(scenario)
-    except ValueError:
-        raise HTTPException(400, f"Неизвестный сценарий: {scenario}")
+    sc = _parse_scenario(scenario)
+    weather = _weather_or_400(weather_id)
     fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=month, scenario=sc)
-    result = ablation_comparison(SETTLEMENTS, fc, AIRCRAFT_TYPES, PORT_CANDIDATES,
-                                  EXISTING_FLEET, BUDGET_BY_ID[budget_id], month)
-    return result
+    opts = PlanOptions(weather=weather, ridges=RIDGES)
+    return ablation_comparison(SETTLEMENTS, fc, AIRCRAFT_TYPES, PORT_CANDIDATES, EXISTING_FLEET,
+                               BUDGET_BY_ID[budget_id], opts)
 
 
 @app.get("/api/v3/reachability")
 def v3_reachability(
     port_id: str = Query(...),
     type_id: str = Query(...),
+    weather_id: str = Query(fm.DEFAULT_WEATHER_ID),
     user: str = Depends(dispatcher),
 ):
     port = PORT_BY_ID.get(port_id)
@@ -772,18 +790,27 @@ def v3_reachability(
     atype = AIRCRAFT_BY_ID.get(type_id)
     if not atype:
         raise HTTPException(404, "Тип БАС не найден")
+    weather = _weather_or_400(weather_id)
+    port_ok, port_reason = port_confirmed(port)
+    type_ok, type_reason = type_usable_at(port, atype)
     result = []
     for sett in SETTLEMENTS:
-        ok, reason = can_reach(port, sett, atype)
         dist = haversine_km(port.lat, port.lng, sett.lat, sett.lng)
+        if not port_ok:
+            ok, reason = False, port_reason
+        elif not type_ok:
+            ok, reason = False, type_reason
+        else:
+            m = fm.link_metrics(atype, dist, weather.wind_mps, "RT")
+            ok, reason = m.feasible, m.reason
         result.append({
             "settlement_id": sett.id,
             "settlement_name": sett.name,
             "distance_km": round(dist, 2),
             "reachable": ok,
-            "reason": reason if not ok else "достижимо",
+            "reason": "достижимо (полный маршрут туда-обратно с резервом энергии)" if ok else reason,
         })
-    return {"port_id": port_id, "type_id": type_id, "settlements": result}
+    return {"port_id": port_id, "type_id": type_id, "weather": weather.to_dict(), "settlements": result}
 
 
 @app.post("/api/v3/reliability")

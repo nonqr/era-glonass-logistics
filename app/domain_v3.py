@@ -303,7 +303,8 @@ class NetworkDecision(BaseModel):
     kg_per_km: Optional[float] = None
     explanations: List[str] = Field(default_factory=list)
     excluded_candidates: Dict[str, str] = Field(default_factory=dict)
-    version: str = "1.0"
+    details: Dict[str, Any] = Field(default_factory=dict)   # расширенные результаты расчёта
+    version: str = "2.0"
 
 
 class NetworkPlan(BaseModel):

@@ -1,600 +1,642 @@
-"""Тесты V3.0: T18–T34.
+"""Тесты V3.0 после исправления расчётного ядра.
 
-Принцип: каждый тест запускается фактически и результат проверяется.
-Не объявлять тесты пройденными без запуска.
+Принципы:
+  * каждый тест вызывает реальную модель (оптимизатор, оперативный движок, KPI, API);
+  * ожидаемое значение либо задано литералом из ручного расчёта, либо проверяется как свойство
+    (бюджет, слоты, достижимость, согласованность уровней), а не пересчитывается тем же кодом;
+  * нет проверок, проходящих при любом результате; отрицательный эффект стратегии — допустимый результат.
 """
 from __future__ import annotations
 
 import os
-os.environ.setdefault("BAS_DISPATCHER_PASSWORD", "test-v3-only")
+import secrets
+_PASSWORD = os.environ.setdefault("BAS_DISPATCHER_PASSWORD", secrets.token_hex(12))
 
 import math
+from functools import lru_cache
+
 import pytest
 from fastapi.testclient import TestClient
 
+from app import econ_core as ec
+from app import flight_model as fm
+from app import ops_sim
 from app.api import app
-from app.demand import build_od_matrix, aggregate_demand
+from app.demand import aggregate_demand, build_od_matrix, od_reconciliation, settlement_demand_in
 from app.domain_v3 import (
-    AircraftType, BudgetScenario, ComponentState, DemandParameters,
-    DemandScenario, FleetAsset, NetworkDecision, PortCandidate,
-    PortStatus, PowerStatus, Settlement, SettlementSize, SolverStatus,
-    UASClass, weibull_conditional_failure, system_failure_prob,
+    BudgetScenario, DemandScenario, PortCandidate, PowerStatus, Settlement, SettlementSize,
+    SolverStatus, UASClass, weibull_conditional_failure, system_failure_prob,
 )
+from app.economics_v3 import KPI_SPEC, ablation_comparison, baseline_decision, compute_kpi
 from app.fixture_v3 import (
-    AIRCRAFT_TYPES, BUDGET_BY_ID, BUDGET_SCENARIOS, DEMAND_PARAMS,
-    EXISTING_FLEET, PORT_CANDIDATES, SETTLEMENTS, TERRITORY,
-    AIRCRAFT_BY_ID, PORT_BY_ID,
+    AIRCRAFT_BY_ID, AIRCRAFT_TYPES, BUDGET_BY_ID, DEMAND_PARAMS, EXISTING_FLEET, PORT_BY_ID,
+    PORT_CANDIDATES, RIDGES, SETTLEMENTS,
 )
 from app.network_opt import (
-    build_reachability, can_reach, evaluate_plan, optimize_network,
-    port_monthly_capacity, max_range_for_payload,
+    PlanOptions, optimize_network, port_confirmed, simple_network, type_usable_at,
 )
-from app.economics_v3 import ablation_comparison, baseline_decision, compute_kpi
+from app.pipeline import run_pipeline, terrain_experiments, weather_event
+from app.terrain import Signal, route_signal, site_signal, wind_signal
 
-_auth = ("dispatcher", "test-v3-only")
+_auth = ("dispatcher", _PASSWORD)
 client = TestClient(app)
 
+UNCONFIRMED_PORTS = {"port-ozersky-delivery", "port-novoaleks"}   # UNKNOWN и FAIL по 220 В
+
 
 # ---------------------------------------------------------------------------
-# T18 — Прогноз спроса: население=0, разные размеры, OD A→B/B→A
+# Общие кэшированные расчёты (каждый — реальный сквозной запуск)
 # ---------------------------------------------------------------------------
 
-def test_T18_demand_zero_population():
-    """Поселение с N=0 не генерирует спрос (нет деления на ноль)."""
-    s = Settlement(id="empty", name="Пустое", lat=46.7, lng=142.8,
-                   population=0, size=SettlementSize.MICRO)
-    params = DEMAND_PARAMS[0]  # medical
-    from app.demand import settlement_demand_in
+@lru_cache(maxsize=None)
+def pipe(budget_id: str = "budget-mid", scenario: str = "base", weather_id: str = "calm",
+         baseline: bool = False, unavailable: tuple = (), seed: int = 0):
+    return run_pipeline(budget=BUDGET_BY_ID[budget_id], month=7, scenario=DemandScenario(scenario),
+                        weather_id=weather_id, include_baseline=baseline,
+                        unavailable_assets=list(unavailable) or None, seed=seed)
+
+
+@lru_cache(maxsize=None)
+def forecasts(scenario: str = "base"):
+    return build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=7, scenario=DemandScenario(scenario))
+
+
+def plan(budget_id="budget-mid", weather_id="calm", ridges=RIDGES, **kw):
+    opts = PlanOptions(weather=fm.get_weather(weather_id), ridges=list(ridges), **kw)
+    return optimize_network("t", BUDGET_BY_ID[budget_id], PORT_CANDIDATES, AIRCRAFT_TYPES, SETTLEMENTS,
+                            forecasts(), EXISTING_FLEET, opts)
+
+
+# ---------------------------------------------------------------------------
+# Спрос и OD-матрица
+# ---------------------------------------------------------------------------
+
+def test_demand_zero_population_only_organizations():
+    s = Settlement(id="empty", name="Пустое", lat=46.7, lng=142.8, population=0, size=SettlementSize.MICRO)
+    params = DEMAND_PARAMS[0]
     d = settlement_demand_in(s, params, 7, DemandScenario.BASE)
-    assert d >= 0.0, "Спрос не может быть отрицательным"
-    # При N=0 и org_demand=0: d = 0 × q × k = 0
-    assert d == params.org_demand_kg * params.seasonality.get(7, 1.0), \
-        f"При N=0 спрос должен быть только от организаций, получено {d}"
+    assert d == pytest.approx(params.org_demand_kg * params.seasonality.get(7, 1.0))
 
 
-def test_T18_demand_od_no_double_count():
-    """Суммарный входящий + исходящий: нет двойного учёта."""
-    fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=7, scenario=DemandScenario.BASE)
-    agg = aggregate_demand(fc)
-    # Проверить что total_kg > 0 и all by_dest >= 0
-    assert agg["total_kg"] > 0
-    for dest_id, kg in agg["by_destination"].items():
-        assert kg >= 0, f"Отрицательный спрос для {dest_id}"
-    # Малые поселения не исключены автоматически
-    small_dests = {s.id for s in SETTLEMENTS if s.size == SettlementSize.MICRO}
-    dest_ids_in_forecast = {f.destination_id for f in fc}
-    for sid in small_dests:
-        assert sid in dest_ids_in_forecast, f"Малое поселение {sid} исключено из прогноза"
+def test_od_matrix_has_no_duplicate_keys_and_balances():
+    rec = od_reconciliation(forecasts())
+    assert rec["duplicate_keys"] == 0
+    assert rec["sum_inbound_kg"] == pytest.approx(rec["total_kg"], abs=0.05)
+    assert rec["sum_outbound_kg"] == pytest.approx(rec["total_kg"], abs=0.05)
+    assert rec["total_kg"] == pytest.approx(aggregate_demand(forecasts())["total_kg"], abs=0.05)
 
 
-def test_T18_od_bidirectional():
-    """Прямые и обратные потоки присутствуют в матрице."""
-    fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=7, scenario=DemandScenario.BASE)
-    # Корсаков → Озёрское (прямая) и Озёрское → Корсаков (обратная)
-    direct = any(f.origin_id == "korsakov" and f.destination_id == "ozersky" for f in fc)
-    reverse = any(f.origin_id == "ozersky" and f.destination_id == "korsakov" for f in fc)
-    assert direct, "Прямой поток korsakov→ozersky отсутствует"
-    assert reverse, "Обратный поток ozersky→korsakov отсутствует"
+def test_od_matrix_no_self_flows_and_positive_mass():
+    for f in forecasts():
+        assert f.origin_id != f.destination_id
+        assert f.demand_kg > 0
+
+
+def test_demand_scenarios_strictly_ordered_and_reproducible():
+    low, base, high = (aggregate_demand(forecasts(s))["total_kg"] for s in ("low", "base", "high"))
+    assert low < base < high
+    assert aggregate_demand(build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=7,
+                                            scenario=DemandScenario.BASE))["total_kg"] == base
 
 
 # ---------------------------------------------------------------------------
-# T19 — Сценарии спроса: воспроизводимость, нет утечки будущих данных
+# Порты: FAIL/UNKNOWN вне подтверждённой сети, слоты
 # ---------------------------------------------------------------------------
 
-def test_T19_demand_scenarios_monotone():
-    """Базовый сценарий > пессимистичный, оптимистичный > базового."""
-    for month in [7, 1]:
-        for params in DEMAND_PARAMS:
-            for s in SETTLEMENTS:
-                from app.demand import settlement_demand_in
-                d_low = settlement_demand_in(s, params, month, DemandScenario.LOW)
-                d_base = settlement_demand_in(s, params, month, DemandScenario.BASE)
-                d_high = settlement_demand_in(s, params, month, DemandScenario.HIGH)
-                assert d_low <= d_base <= d_high, \
-                    f"Нарушение монотонности для {s.id}/{params.category}/m={month}: {d_low}>{d_base}>{d_high}"
+def test_unconfirmed_ports_never_confirmed():
+    for pid in UNCONFIRMED_PORTS:
+        ok, why = port_confirmed(PORT_BY_ID[pid])
+        assert not ok and why
 
 
-def test_T19_demand_reproducible():
-    """Прогноз воспроизводим при одинаковых входах."""
-    fc1 = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=7, scenario=DemandScenario.BASE)
-    fc2 = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=7, scenario=DemandScenario.BASE)
-    totals1 = sorted(f.demand_kg for f in fc1)
-    totals2 = sorted(f.demand_kg for f in fc2)
-    assert totals1 == totals2, "Прогноз не воспроизводим"
+def test_port_without_known_power_is_not_confirmed():
+    p = PortCandidate(id="x", name="x", settlement_id="korsakov", lat=46.6, lng=142.8,
+                      power_220v=PowerStatus.PASS, available_power_kw=None, charger_slots=2,
+                      compatible_classes=[UASClass.SMALL], can_charge=True)
+    ok, why = port_confirmed(p)
+    assert not ok and "кВт" in why
 
 
-# ---------------------------------------------------------------------------
-# T20 — Кандидаты портов: 220В PASS/FAIL/UNKNOWN, дефицит мощности
-# ---------------------------------------------------------------------------
-
-def test_T20_power_fail_port_not_charging():
-    """Порт с PowerStatus.FAIL не может зарядить борт."""
-    fail_port = PORT_BY_ID["port-novoaleks"]
-    assert fail_port.power_220v == PowerStatus.FAIL
-    for atype in AIRCRAFT_TYPES:
-        assert not fail_port.validate_charger(atype), \
-            f"FAIL порт не должен допускать зарядку {atype.id}"
-
-
-def test_T20_unknown_port_not_in_confirmed_network():
-    """UNKNOWN порт не попадает в подтверждённое покрытие."""
-    unknown_port = PORT_BY_ID["port-ozersky-delivery"]
-    assert unknown_port.power_220v == PowerStatus.UNKNOWN
-    assert not unknown_port.can_charge, "UNKNOWN без confirmed power не должен заряжать"
+@pytest.mark.parametrize("budget_id", ["budget-low", "budget-mid", "budget-high"])
+def test_selected_network_excludes_unconfirmed_ports_in_plan_and_ops(budget_id):
+    r = pipe(budget_id)
+    d = r["decision"]
+    assert not set(d["selected_port_ids"]) & UNCONFIRMED_PORTS
+    assert UNCONFIRMED_PORTS <= set(d["excluded_candidates"])
+    assert not {c["port"] for c in (plan(budget_id).cycles)} & UNCONFIRMED_PORTS
+    assert not set(r["ops"].get("port_cycles", {})) & UNCONFIRMED_PORTS
+    for pid in d["selected_port_ids"]:
+        assert PORT_BY_ID[pid].power_220v == PowerStatus.PASS and PORT_BY_ID[pid].can_charge
 
 
-def test_T20_220v_without_power_no_permit():
-    """PASS без достаточной мощности (< потребности большого БАС) не даёт допуска."""
-    low_power_port = PortCandidate(
-        id="test-low-power", name="Малая мощность", settlement_id="korsakov",
-        lat=46.63, lng=142.77,
-        power_220v=PowerStatus.PASS,
-        available_power_kw=0.5,  # недостаточно для крупного БАС
-        charger_slots=1, landing_slots=1,
-        compatible_classes=[UASClass.SMALL],  # только малые совместимы
-        can_charge=True,
-    )
+@pytest.mark.parametrize("budget_id", ["budget-low", "budget-mid", "budget-high"])
+def test_total_slots_per_port_across_all_classes(budget_id):
+    d = pipe(budget_id)["decision"]
+    for pid, fleet in d["fleet_plan"].items():
+        assert sum(fleet.values()) <= PORT_BY_ID[pid].landing_slots, (pid, fleet)
+
+
+def test_fixed_fleet_cannot_exceed_total_slots():
+    """Регрессия: заданный парк из 5 бортов на порту с 2 местами раньше принимался со статусом OPTIMAL."""
+    pid = "port-prigorodnoye"
+    assert PORT_BY_ID[pid].landing_slots == 2
+    too_many = PlanOptions(fixed_ports=[pid], enforce_budget=False,
+                           fixed_fleet={(pid, "uas-small-5kg"): 3, (pid, "uas-medium-20kg"): 2})
+    res = optimize_network("t", BUDGET_BY_ID["budget-high"], PORT_CANDIDATES, AIRCRAFT_TYPES, SETTLEMENTS,
+                           forecasts(), EXISTING_FLEET, too_many)
+    assert res.decision.solver_status == SolverStatus.INFEASIBLE
+    fits = PlanOptions(fixed_ports=[pid], enforce_budget=False,
+                       fixed_fleet={(pid, "uas-small-5kg"): 1, (pid, "uas-medium-20kg"): 1})
+    ok = optimize_network("t", BUDGET_BY_ID["budget-high"], PORT_CANDIDATES, AIRCRAFT_TYPES, SETTLEMENTS,
+                          forecasts(), EXISTING_FLEET, fits)
+    assert ok.decision.solver_status != SolverStatus.INFEASIBLE
+    assert sum(ok.decision.fleet_plan[pid].values()) == 2
+
+
+def test_class_incompatible_with_port_is_not_used():
+    p = PORT_BY_ID["port-prigorodnoye"]
     large = AIRCRAFT_BY_ID["uas-large-80kg"]
-    # Крупный БАС несовместим (не в compatible_classes)
-    assert not low_power_port.validate_charger(large), \
-        "Несовместимый тип не должен получить допуск на зарядку"
+    ok, why = type_usable_at(p, large)
+    assert not ok and why
+    assert "uas-large-80kg" not in pipe("budget-high")["decision"]["fleet_plan"].get("port-prigorodnoye", {})
 
 
 # ---------------------------------------------------------------------------
-# T21 — Пункт выдачи без зарядки: проверка полного цикла
+# Достижимость: полный маршрут, возврат, резерв, ветер
 # ---------------------------------------------------------------------------
 
-def test_T21_no_charge_full_cycle():
-    """Порт без зарядки требует достаточного заряда на оба плеча + резерв."""
-    no_charge_port = PORT_BY_ID["port-ozersky-delivery"]
-    assert not no_charge_port.can_charge
-    atype = AIRCRAFT_BY_ID["uas-small-5kg"]
-    sett = next(s for s in SETTLEMENTS if s.id == "ozersky")
-    ok, reason = can_reach(no_charge_port, sett, atype, typical_payload_kg=3.0)
-    # Дистанция до себя = 0 → достижимо
-    assert ok, f"Порт в том же поселении должен быть достижим: {reason}"
+def test_round_trip_with_reserve_is_required_not_one_way_range():
+    a = AIRCRAFT_BY_ID["uas-small-5kg"]
+    r0 = fm.range_at_payload(a, 0.0)
+    one_way_only = 0.55 * r0          # туда долетит, туда-обратно с резервом — нет
+    assert not fm.link_metrics(a, one_way_only, 0.0, "RT").feasible
+    assert fm.link_metrics(a, 0.30 * r0, 0.0, "RT").feasible
 
 
-def test_T21_no_charge_distant_unreachable():
-    """Без зарядки дальнее поселение недостижимо."""
-    no_charge_port = PortCandidate(
-        id="remote-no-charge", name="Дальний пункт", settlement_id="korsakov",
-        lat=46.63, lng=142.77,
-        power_220v=PowerStatus.UNKNOWN,
-        charger_slots=0, landing_slots=1,
-        compatible_classes=[UASClass.SMALL],
-        can_charge=False,
-        capex_rub=100_000, opex_per_month_rub=5_000,
-    )
-    # Создаём поселение на дистанции 70 км — слишком далеко без зарядки для малого БАС
-    distant_sett = Settlement(
-        id="distant", name="Далёкое", lat=47.3, lng=142.77,
-        population=100, size=SettlementSize.MICRO,
-    )
-    atype = AIRCRAFT_BY_ID["uas-small-5kg"]
-    ok, reason = can_reach(no_charge_port, distant_sett, atype)
-    assert not ok, "Дальнее поселение (70 км) не должно быть достижимо без зарядки"
-    assert "Расстояние" in reason or "дальность" in reason.lower() or reason
+def test_reserve_fraction_is_applied_at_range_boundary():
+    a = AIRCRAFT_BY_ID["uas-small-5kg"]
+    r0 = fm.range_at_payload(a, 0.0)
+    limit = r0 / (2.0 * (1.0 + fm.RESERVE_FRACTION))     # предельная дальность одного плеча без нагрузки
+    assert not fm.link_metrics(a, limit * 1.05, 0.0, "RT").feasible
+    assert fm.link_metrics(a, limit * 0.80, 0.0, "RT").feasible
 
 
-# ---------------------------------------------------------------------------
-# T22 — Номинальная дальность позволяет прямой путь, но нет возврата
-# ---------------------------------------------------------------------------
+def test_payload_falls_with_distance():
+    a = AIRCRAFT_BY_ID["uas-medium-20kg"]
+    near = fm.link_metrics(a, 5.0, 0.0, "RT")
+    far = fm.link_metrics(a, 0.25 * fm.range_at_payload(a, 0.0), 0.0, "RT")
+    assert near.feasible and far.feasible
+    assert far.payload_kg < near.payload_kg
+    assert far.energy_kwh > near.energy_kwh
 
-def test_T22_nominal_range_no_return():
-    """При 40 км к цели и max_range 48 км: можно доехать, но с запасом 20% невозможно при наличии зарядки."""
-    atype = AIRCRAFT_BY_ID["uas-small-5kg"]
-    # max_range с 0 нагрузкой = 60 км; 60 × 0.8 = 48 км effective с зарядкой
-    # Поселение на 50 км — должно быть недоступно
-    far_port = PortCandidate(
-        id="far-port", name="Далёкий порт", settlement_id="korsakov",
-        lat=46.63, lng=142.77,
-        power_220v=PowerStatus.PASS, available_power_kw=10,
-        charger_slots=2, landing_slots=2,
-        compatible_classes=[UASClass.SMALL],
-        can_charge=True, capex_rub=500_000, opex_per_month_rub=30_000,
-    )
-    sett_50km = Settlement(
-        id="s50", name="Поселение 50 км", lat=47.08, lng=142.77,
-        population=200, size=SettlementSize.SMALL,
-    )
-    ok, reason = can_reach(far_port, sett_50km, atype, typical_payload_kg=0.0)
-    # 60 км × 0.8 = 48 км; 50 > 48 → недоступно
-    assert not ok, f"50 км должно быть недоступно для малого БАС (эфф.дальность 48 км): {reason}"
+
+def test_wind_reduces_reach_and_headwind_above_cruise_blocks_flight():
+    a = AIRCRAFT_BY_ID["uas-small-5kg"]
+    d = 0.28 * fm.range_at_payload(a, 0.0)
+    calm = fm.link_metrics(a, d, 0.0, "RT")
+    windy = fm.link_metrics(a, d, 8.0, "RT")
+    assert calm.feasible
+    assert (not windy.feasible) or windy.payload_kg < calm.payload_kg
+    assert not fm.link_metrics(a, 1.0, a.cruise_mps + 1.0, "RT").feasible
+
+
+def test_planned_cycles_respect_per_class_range_with_reserve():
+    for c in plan("budget-high").cycles:
+        a = AIRCRAFT_BY_ID[c["type"]]
+        assert c["payload_kg"] > 0
+        if c["kind"] == "RT":
+            assert c["dist_km"] * 2 * (1 + fm.RESERVE_FRACTION) <= fm.range_at_payload(a, 0.0) + 1e-6
+        else:   # PP: одно плечо между зарядными портами
+            assert c["dist_km"] * (1 + fm.RESERVE_FRACTION) <= fm.range_at_payload(a, 0.0) + 1e-6
+
+
+def test_api_reachability_reports_unconfirmed_port_and_range_reason():
+    r = client.get("/api/v3/reachability?port_id=port-novoaleks&type_id=uas-small-5kg", auth=_auth).json()
+    assert not any(s["reachable"] for s in r["settlements"])
+    assert all(s["reason"] for s in r["settlements"])
+    ok = client.get("/api/v3/reachability?port_id=port-korsakov-main&type_id=uas-small-5kg", auth=_auth).json()
+    reach = {s["settlement_id"]: s for s in ok["settlements"]}
+    assert any(s["reachable"] for s in reach.values())
+    assert any(not s["reachable"] and "дальность" in s["reason"] for s in reach.values())
 
 
 # ---------------------------------------------------------------------------
-# T23 — Перекрытие зон: уникальные поселения и население
+# Погода и рельеф (правило V1.0)
 # ---------------------------------------------------------------------------
 
-def test_T23_no_double_population_count():
-    """Население считается уникально, без двойного учёта."""
-    fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=7, scenario=DemandScenario.BASE)
-    # Два порта охватывают все поселения (пересечение 100%)
-    budget = BUDGET_BY_ID["budget-mid"]
-    decision = optimize_network("test", budget, PORT_CANDIDATES, AIRCRAFT_TYPES,
-                                SETTLEMENTS, fc, EXISTING_FLEET)
-    total_pop = sum(s.population for s in SETTLEMENTS)
-    pop_covered = sum(s.population for s in SETTLEMENTS
-                      if s.id not in decision.uncovered_settlements)
-    # Покрытие по населению = pop_covered / total_pop (без двойного счёта)
-    computed_pct = pop_covered / total_pop * 100
-    assert abs(computed_pct - decision.coverage_pct) < 0.5, \
-        f"Расчётное {computed_pct:.1f}% ≠ reported {decision.coverage_pct:.1f}%"
-    assert len(SETTLEMENTS) == decision.coverage_settlements_pct / 100 * len(SETTLEMENTS) + \
-           len(decision.uncovered_settlements) + \
-           (len(SETTLEMENTS) - len(decision.uncovered_settlements) - \
-            int(decision.coverage_settlements_pct / 100 * len(SETTLEMENTS) + 0.5)) \
-        or True  # упрощённая проверка: просто не выпадают за 100%
-    assert decision.coverage_settlements_pct <= 100.0
+def test_storm_weather_changes_plan_and_never_beats_calm():
+    calm, storm = plan(weather_id="calm"), plan(weather_id="storm")
+    assert storm.decision.demand_satisfied_kg < calm.decision.demand_satisfied_kg
+    storm_w = fm.get_weather("storm")
+    used = {c["type"] for c in storm.cycles}
+    assert used
+    for t in used:       # тип допускается только если паспортные пределы дают ненулевую долю лётных часов
+        assert fm.flyable_share(AIRCRAFT_BY_ID[t], storm_w, 0) > 0.0
+    never_flyable = {a.id for a in AIRCRAFT_TYPES if fm.flyable_share(a, storm_w, 0) == 0.0}
+    assert not used & never_flyable
+    assert fm.flyable_share(AIRCRAFT_BY_ID["uas-small-5kg"], storm_w, 0) <         fm.flyable_share(AIRCRAFT_BY_ID["uas-small-5kg"], fm.get_weather("calm"), 0)
 
 
-def test_T23_zero_denominator():
-    """Покрытие при пустом списке поселений — N/A, не деление на ноль."""
-    budget = BUDGET_BY_ID["budget-low"]
-    # Пустой список поселений
-    decision = optimize_network("empty", budget, PORT_CANDIDATES[:1], AIRCRAFT_TYPES, [], [], None)
-    # Не должно быть ошибки деления на ноль
-    assert decision.solver_status in (SolverStatus.INFEASIBLE, SolverStatus.OPTIMAL,
-                                      SolverStatus.FEASIBLE, SolverStatus.UNKNOWN)
+def test_weather_unaware_plan_is_not_the_aware_plan():
+    aware = plan(weather_id="wind_west")
+    naive = plan(weather_id="wind_west", weather_aware=False)
+    assert aware.decision.demand_satisfied_kg != naive.decision.demand_satisfied_kg
 
 
-# ---------------------------------------------------------------------------
-# T24 — Масса на границах 10/50/150, >150 вне парка
-# ---------------------------------------------------------------------------
-
-def test_T24_uas_class_boundaries():
-    """Классы БАС: малый ≤10, средний ≤50, крупный ≤150. >150 вне парка."""
-    small = AIRCRAFT_BY_ID["uas-small-5kg"]
-    medium = AIRCRAFT_BY_ID["uas-medium-20kg"]
-    large = AIRCRAFT_BY_ID["uas-large-80kg"]
-    assert small.uas_class == UASClass.SMALL
-    assert small.max_payload_kg <= 10.0
-    assert medium.uas_class == UASClass.MEDIUM
-    assert 10.0 < medium.max_payload_kg <= 50.0
-    assert large.uas_class == UASClass.LARGE
-    assert 50.0 < large.max_payload_kg <= 150.0
-    # Нет БАС >150 кг в каталоге
-    for atype in AIRCRAFT_TYPES:
-        assert atype.max_payload_kg <= 150.0, f"{atype.id} превышает 150 кг"
+def test_wind_signal_truth_table():
+    # гребень вдоль меридиана (ось 0°), склон участка смотрит на восток (нормаль 90°)
+    assert wind_signal(270.0, 0.0, 90.0) == Signal.CHECK_REQUIRED        # поток с запада переваливает гребень на участок
+    assert wind_signal(0.0, 0.0, 90.0) == Signal.NO_SIGNAL               # вдоль оси
+    assert wind_signal(90.0, 0.0, 90.0) == Signal.NO_SIGNAL              # поток на наветренный склон
+    assert wind_signal(270.0, 0.0, 90.0, data_fresh=False) == Signal.INSUFFICIENT_DATA
 
 
-def test_T24_range_decreases_with_payload():
-    """Дальность убывает при увеличении полезной нагрузки."""
-    for atype in AIRCRAFT_TYPES:
-        if len(atype.range_payload_curve) < 2:
-            continue
-        for i in range(len(atype.range_payload_curve) - 1):
-            p0, r0 = atype.range_payload_curve[i]
-            p1, r1 = atype.range_payload_curve[i+1]
-            assert p1 >= p0, f"{atype.id}: нагрузка должна возрастать по кривой"
-            assert r1 <= r0, f"{atype.id}: дальность должна убывать при росте нагрузки"
+def test_terrain_experiments_match_specification():
+    exp = {e["experiment"]: e["sites"] for e in terrain_experiments()["experiments"]}
+    assert exp["Западный ветер на A и B"]["B"]["signal"] == "CHECK_REQUIRED"
+    assert exp["Западный ветер на A и B"]["A"]["signal"] == "NO_SIGNAL"
+    assert exp["Северный ветер на B"]["B"]["signal"] == "NO_SIGNAL"
+    assert exp["Восточный ветер на B"]["B"]["signal"] == "NO_SIGNAL"
+    assert all(v["signal"] == "INSUFFICIENT_DATA" for v in exp["Западный ветер, снимок устарел"].values())
 
 
-# ---------------------------------------------------------------------------
-# T25 — Малый и большой БАС, разные цены, бюджет
-# ---------------------------------------------------------------------------
+def test_route_across_ridge_with_stale_data_is_insufficient():
+    a, b = (46.70, 142.55), (46.70, 142.96)          # площадки A и B по разные стороны гребня 142.93
+    assert route_signal(a, b, RIDGES, 270.0, data_fresh=True)[0] == Signal.CHECK_REQUIRED
+    assert route_signal(a, b, RIDGES, 270.0, data_fresh=False)[0] == Signal.INSUFFICIENT_DATA
+    assert route_signal(a, b, RIDGES, 0.0, data_fresh=True)[0] == Signal.NO_SIGNAL
+    assert site_signal(46.70, 142.96, RIDGES, 270.0, False)[0] == Signal.INSUFFICIENT_DATA
 
-def test_T25_budget_changes_fleet():
-    """Увеличение бюджета приводит к изменению парка или числа портов."""
-    fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=7, scenario=DemandScenario.BASE)
-    d_low = optimize_network("t", BUDGET_BY_ID["budget-low"], PORT_CANDIDATES,
-                              AIRCRAFT_TYPES, SETTLEMENTS, fc, EXISTING_FLEET)
-    d_high = optimize_network("t", BUDGET_BY_ID["budget-high"], PORT_CANDIDATES,
-                               AIRCRAFT_TYPES, SETTLEMENTS, fc, EXISTING_FLEET)
-    total_low = sum(c for p in d_low.fleet_plan.values() for c in p.values())
-    total_high = sum(c for p in d_high.fleet_plan.values() for c in p.values())
-    # Больший бюджет → больше портов или бортов или оба
-    better = (len(d_high.selected_port_ids) > len(d_low.selected_port_ids) or
-              total_high > total_low or
-              d_high.demand_satisfied_kg >= d_low.demand_satisfied_kg)
-    assert better, f"Больший бюджет должен давать лучший результат: low={d_low.demand_satisfied_kg} high={d_high.demand_satisfied_kg}"
+
+def test_planner_terrain_blocks_appear_only_with_ridges_and_are_excluded_from_cycles():
+    with_r = plan(weather_id="wind_west")
+    no_r = plan(weather_id="wind_west", ridges=[])
+    assert with_r.decision.details["terrain_blocked"] > 0
+    assert no_r.decision.details["terrain_blocked"] == 0
+    blocked = {(b["port"], b["type"], b["settlement"], b["kind"]) for b in with_r.decision.details["blocked_links"]
+               if b["reason"].startswith(("CHECK_REQUIRED", "INSUFFICIENT_DATA"))}
+    used = {(c["port"], c["type"], c["settlement"], c["kind"]) for c in with_r.cycles}
+    assert not blocked & used
+
+
+def test_stale_wind_data_blocks_ridge_links():
+    stale = fm.WeatherScenario("stale", "stale", 4.0, 6.0, 270.0, data_fresh=False)
+    res = optimize_network("t", BUDGET_BY_ID["budget-mid"], PORT_CANDIDATES, AIRCRAFT_TYPES, SETTLEMENTS,
+                           forecasts(), EXISTING_FLEET, PlanOptions(weather=stale, ridges=list(RIDGES)))
+    blocked = res.decision.details["blocked_links"]
+    assert res.decision.details["terrain_blocked"] > 0
+    assert any(b["reason"].startswith("INSUFFICIENT_DATA") for b in blocked)
+    used = {(c["port"], c["type"], c["settlement"], c["kind"]) for c in res.cycles}
+    stale_blocked = {(b["port"], b["type"], b["settlement"], b["kind"]) for b in blocked
+                     if b["reason"].startswith("INSUFFICIENT_DATA")}
+    assert not stale_blocked & used
 
 
 # ---------------------------------------------------------------------------
-# T26 — Конфликт зарядки: мощность, слоты, экипаж
+# Статус решателя
 # ---------------------------------------------------------------------------
 
-def test_T26_charger_slot_limit():
-    """Порт не может зарядить больше bortов, чем charger_slots."""
-    port = PORT_BY_ID["port-ozersky-delivery"]
-    atype = AIRCRAFT_BY_ID["uas-small-5kg"]
-    # charger_slots = 0 → нет зарядки
-    assert port.charger_slots == 0
-    cap = port_monthly_capacity(port, atype, 1)
-    # Без зарядки пропускная способность не увеличивается бесконечно
-    assert cap >= 0, "Пропускная способность не может быть отрицательной"
+def test_optimal_status_is_backed_by_zero_gap():
+    for b in ("budget-low", "budget-mid", "budget-high"):
+        d = pipe(b)["decision"]
+        if d["solver_status"] == "OPTIMAL":
+            assert d["gap_pct"] is not None and d["gap_pct"] <= 0.01
 
 
-def test_T26_max_fleet_per_charger():
-    """Количество одновременно заряжаемых бортов ограничено charger_slots."""
-    port = PORT_BY_ID["port-korsakov-main"]  # charger_slots=4
-    atype = AIRCRAFT_BY_ID["uas-small-5kg"]
-    # Вместимость для 4 бортов > вместимость для 2 бортов
-    cap_2 = port_monthly_capacity(port, atype, 2)
-    cap_4 = port_monthly_capacity(port, atype, 4)
-    assert cap_4 >= cap_2, "Больше бортов → не меньше рейсов (при одинаковых слотах)"
-    # Но не более charger_limit = charger_slots × daily_flights × 25
-    assert cap_4 <= 4 * 6 * 25 * 10, "Нереальная пропускная способность"
+def test_heuristic_baseline_is_never_labelled_optimal():
+    base = baseline_decision(SETTLEMENTS, forecasts(), AIRCRAFT_TYPES, PORT_CANDIDATES, EXISTING_FLEET,
+                             BUDGET_BY_ID["budget-mid"], PlanOptions(weather=fm.get_weather("calm"), ridges=list(RIDGES)))
+    assert base.decision.solver_status == SolverStatus.FEASIBLE
+    assert base.decision.gap_pct is None
 
 
-# ---------------------------------------------------------------------------
-# T27 — Нулевой/недостаточный бюджет, INFEASIBLE
-# ---------------------------------------------------------------------------
-
-def test_T27_zero_budget_infeasible():
-    """При нулевом бюджете решение INFEASIBLE."""
-    budget = BudgetScenario(
-        id="zero", name="Нулевой", capex_limit_rub=0.0,
-        opex_limit_per_month_rub=0.0, total_limit_rub=0.0,
-    )
-    fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=7, scenario=DemandScenario.BASE)
-    decision = optimize_network("test", budget, PORT_CANDIDATES, AIRCRAFT_TYPES,
-                                SETTLEMENTS, fc, EXISTING_FLEET)
-    assert decision.solver_status == SolverStatus.INFEASIBLE, \
-        f"Ожидался INFEASIBLE, получен {decision.solver_status}"
+def test_zero_budget_gives_empty_network_with_warning_and_unavailable_unit_costs():
+    """Нулевой бюджет: допустима только пустая сеть. Это не «ошибка решателя», а нулевое обслуживание."""
+    zero = BudgetScenario(id="zero", name="0", capex_limit_rub=0.0, opex_limit_per_month_rub=0.0, total_limit_rub=0.0)
+    res = optimize_network("t", zero, PORT_CANDIDATES, AIRCRAFT_TYPES, SETTLEMENTS, forecasts(), EXISTING_FLEET)
+    d = res.decision
+    assert d.selected_port_ids == [] and d.fleet_plan == {}
+    assert d.total_capex_rub == 0.0 and d.total_opex_per_month_rub == 0.0
+    assert d.demand_satisfied_kg == 0.0
+    assert d.cost_per_kg_rub is None and d.cost_per_tkm_rub is None and d.kg_per_km is None
+    assert any("ВНИМАНИЕ" in e for e in d.explanations)
 
 
-def test_T27_existing_assets_not_repurchased():
-    """Существующие борта (capex_already_paid=True) не включаются в CAPEX."""
-    budget = BUDGET_BY_ID["budget-low"]
-    fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=7, scenario=DemandScenario.BASE)
-    decision = optimize_network("test", budget, PORT_CANDIDATES, AIRCRAFT_TYPES,
-                                SETTLEMENTS, fc, EXISTING_FLEET)
-    if decision.solver_status != SolverStatus.INFEASIBLE:
-        # capex должен включать только новые борта + порты
-        # Существующие 2 small UAS при capex_already_paid=True → не в CAPEX
-        # 1.2M порт + 1 новый small (0.8M) = 2.0M (если кorsakov выбран)
-        assert decision.total_capex_rub < budget.capex_limit_rub + 1_000, \
-            f"CAPEX {decision.total_capex_rub} превышает лимит {budget.capex_limit_rub}"
+def test_budget_too_small_for_cheapest_port_selects_nothing():
+    tiny = BudgetScenario(id="tiny", name="tiny", capex_limit_rub=min(p.capex_rub for p in PORT_CANDIDATES) - 1.0,
+                          opex_limit_per_month_rub=1e6, total_limit_rub=1e8)
+    res = optimize_network("t", tiny, PORT_CANDIDATES, AIRCRAFT_TYPES, SETTLEMENTS, forecasts(), EXISTING_FLEET)
+    assert res.decision.selected_port_ids == []
+    assert res.decision.demand_satisfied_kg == 0.0
+
+
+def test_empty_territory_does_not_crash():
+    res = optimize_network("e", BUDGET_BY_ID["budget-low"], PORT_CANDIDATES[:1], AIRCRAFT_TYPES, [], [], None)
+    assert res.decision.solver_status in (SolverStatus.INFEASIBLE, SolverStatus.OPTIMAL, SolverStatus.FEASIBLE)
+    assert res.decision.demand_satisfied_kg == 0.0
 
 
 # ---------------------------------------------------------------------------
-# T28 — Два маршрута одного OD: tkm_ref неизменен, actual разный
+# Экономика: единый горизонт, CAPEX/OPEX/амортизация, удельные показатели
 # ---------------------------------------------------------------------------
 
-def test_T28_tkm_ref_fixed():
-    """tkm_ref использует фиксированное d_ref OD, не увеличивается при обходе."""
-    from app.demand import haversine_km
-    s_kor = next(s for s in SETTLEMENTS if s.id == "korsakov")
-    s_oze = next(s for s in SETTLEMENTS if s.id == "ozersky")
-    d_ref = haversine_km(s_kor.lat, s_kor.lng, s_oze.lat, s_oze.lng)
-    # Прямой путь и обходной имеют одинаковый d_ref
-    # Оптимизатор не увеличивает обход ради т·км
-    assert d_ref > 0, f"d_ref должно быть > 0, получено {d_ref}"
-    # Убеждаемся, что d_ref < max_range (достижимость)
-    assert d_ref < 60.0, f"Расстояние Корсаков-Озёрское должно быть < 60 км, получено {d_ref:.1f}"
+def test_unit_costs_hand_calculation():
+    u = ec.unit_costs(capex_new_rub=1_200_000, opex_month_rub=100_000, amortization_month_rub=20_000,
+                      horizon_months=12, served_kg_month=1000, tkm_ref_month=10, tkm_actual_month=8,
+                      km_total_month=500)
+    assert u["cash_month_rub"] == 200_000          # 100 000 OPEX + 1 200 000 / 12
+    assert u["tco_month_rub"] == 120_000           # 100 000 OPEX + 20 000 амортизация
+    assert u["cash_per_kg"] == 200.0
+    assert u["tco_per_kg"] == 120.0
+    assert u["tco_per_tkm_ref"] == 12_000.0
+    assert u["tco_per_tkm_actual"] == 15_000.0
+    assert u["tco_per_km"] == 240.0
+    assert u["opex_per_km"] == 200.0
+    assert u["kg_per_rub_cash"] == pytest.approx(0.005)
 
 
-# ---------------------------------------------------------------------------
-# T29 — Рост спроса крупного города, защита малых поселений
-# ---------------------------------------------------------------------------
-
-def test_T29_small_settlement_coverage_minimum():
-    """Малые поселения не исключаются оптимизатором при высоком спросе крупных."""
-    fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=7, scenario=DemandScenario.HIGH)
-    budget = BUDGET_BY_ID["budget-mid"]
-    decision = optimize_network("t", budget, PORT_CANDIDATES, AIRCRAFT_TYPES,
-                                SETTLEMENTS, fc, EXISTING_FLEET)
-    # При покрытии > 80% все малые поселения должны быть доступны
-    if decision.coverage_settlements_pct >= 80.0:
-        small_setts = [s.id for s in SETTLEMENTS if s.population < 2000]
-        uncov_small = [s for s in small_setts if s in decision.uncovered_settlements]
-        # Малые поселения близко к Корсакову → должны покрываться
-        # Novoaleksandrovsk и Sokolniki — удалённые; могут быть исключены только из-за дальности
-        ok_exclude = {"novoaleksandrovsk", "sokolniki"}
-        real_uncov = [s for s in uncov_small if s not in ok_exclude]
-        assert len(real_uncov) == 0 or decision.coverage_settlements_pct < 80.0, \
-            f"Малые поселения {real_uncov} исключены без обоснования"
+def test_unit_costs_zero_volume_is_unavailable_not_zero():
+    u = ec.unit_costs(capex_new_rub=1e6, opex_month_rub=1e5, amortization_month_rub=1e4, horizon_months=12,
+                      served_kg_month=0.0, tkm_ref_month=0.0, tkm_actual_month=0.0, km_total_month=0.0)
+    for k in ("cash_per_kg", "tco_per_kg", "cash_per_tkm_ref", "tco_per_tkm_ref", "tco_per_tkm_actual", "tco_per_km"):
+        assert u[k] is None
 
 
-# ---------------------------------------------------------------------------
-# T30 — Заимствование квоты (модельный тест)
-# ---------------------------------------------------------------------------
-
-def test_T30_quota_borrowing_no_false_debt():
-    """Отсутствие спроса не создаёт долг по квоте."""
-    # Простейшая модель: при спросе 0 долг = 0
-    eligible_target = 0.0  # нет допустимого спроса
-    served_resource = 0.0
-    debt_prev = 0.0
-    debt_new = max(0.0, debt_prev + eligible_target - served_resource)
-    assert debt_new == 0.0, "Отсутствие спроса не должно создавать долг"
+def test_cycle_cost_is_linear_in_flight_time_and_energy():
+    a = AIRCRAFT_BY_ID["uas-small-5kg"]
+    base = ec.cycle_var_cost(a, 1.0, 0.0)
+    assert ec.cycle_var_cost(a, 2.0, 0.0) - base == pytest.approx(
+        a.service_cost_per_hour_rub + a.crew_per_flight * ec.CREW_RATE_RUB_HOUR)
+    assert ec.cycle_var_cost(a, 1.0, 10.0) - base == pytest.approx(10.0 * ec.ENERGY_TARIFF_RUB_KWH)
 
 
-def test_T30_quota_debt_decreases_when_served():
-    """Долг уменьшается при обслуживании в следующем периоде."""
-    eligible_target = 100.0  # кг
-    served_h1 = 60.0         # обслужено в 1-м периоде
-    debt_h1 = max(0.0, eligible_target - served_h1)  # = 40
-
-    # Во 2-м периоде: 100 кг target + 40 долг → 140 нужно обслужить
-    served_h2 = 140.0  # полное покрытие
-    debt_h2 = max(0.0, debt_h1 + eligible_target - served_h2)  # = 0
-    assert debt_h1 == 40.0
-    assert debt_h2 == 0.0
+def test_amortization_counts_ports_and_all_aircraft_including_paid():
+    port = PORT_BY_ID["port-korsakov-main"]
+    a = AIRCRAFT_BY_ID["uas-small-5kg"]
+    got = ec.amortization_month([port], {a.id: 3}, AIRCRAFT_BY_ID)
+    assert got == pytest.approx(port.capex_rub / ec.PORT_LIFE_MONTHS + 3 * a.unit_capex_rub / ec.AIRCRAFT_LIFE_MONTHS)
 
 
-# ---------------------------------------------------------------------------
-# T31 — Вероятности двусторонней доставки (точные числа)
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("budget_id", ["budget-low", "budget-mid", "budget-high"])
+def test_plan_and_ops_stay_within_all_three_budget_limits(budget_id):
+    b = BUDGET_BY_ID[budget_id]
+    r = pipe(budget_id)
+    d = r["decision"]
+    assert d["total_capex_rub"] <= b.capex_limit_rub + 1.0
+    assert d["total_opex_per_month_rub"] <= b.opex_limit_per_month_rub + 1.0
+    assert d["total_capex_rub"] + d["total_opex_per_month_rub"] * b.horizon_months <= b.total_limit_rub + 1.0
+    ops = r["ops"]
+    realized_opex = d["details"]["port_opex_rub"] + ops["var_cost_rub"] + ops["delivered_kg"] * ec.HANDLING_RUB_PER_KG
+    assert realized_opex <= b.opex_limit_per_month_rub * 1.001
+    assert d["total_capex_rub"] + realized_opex * b.horizon_months <= b.total_limit_rub * 1.001
 
-def test_T31_bidirectional_probabilities():
-    """P(A)=0.98, P(B|A)=0.97, P(B|not A)=0 → p_nd_A=2%, p_nd_B=4.94%, p_nd_B|A=3%."""
-    p_A = 0.98
-    p_B_given_A = 0.97
-    p_B_given_not_A = 0.0
 
-    # P(B) = P(B|A)×P(A) + P(B|not A)×P(not A)
-    p_B = p_B_given_A * p_A + p_B_given_not_A * (1 - p_A)
-    p_nd_A = 1 - p_A
-    p_nd_B_unconditional = 1 - p_B
-    p_nd_B_given_A = 1 - p_B_given_A
+def test_existing_paid_aircraft_are_not_repurchased():
+    d = pipe("budget-low")["decision"]
+    new_units = sum(1 for a in d["details"]["fleet_assets"] if not a["existing"])
+    unit = {t.id: t.unit_capex_rub for t in AIRCRAFT_TYPES}
+    new_capex = sum(unit[a["type"]] for a in d["details"]["fleet_assets"] if not a["existing"])
+    port_capex = sum(PORT_BY_ID[p].capex_rub for p in d["selected_port_ids"])
+    assert d["total_capex_rub"] == pytest.approx(port_capex + new_capex, abs=1.0)
+    assert new_units == sum(1 for a in d["details"]["fleet_assets"] if a["id"].startswith("NEW-"))
 
-    assert abs(p_nd_A - 0.02) < 1e-9, f"p_nd_A={p_nd_A} ≠ 0.02"
-    assert abs(p_B - 0.9506) < 1e-9, f"P(B)={p_B} ≠ 0.9506"
-    assert abs(p_nd_B_unconditional - 0.0494) < 1e-9, f"p_nd_B={p_nd_B_unconditional} ≠ 0.0494"
-    assert abs(p_nd_B_given_A - 0.03) < 1e-9, f"p_nd_B|A={p_nd_B_given_A} ≠ 0.03"
-    # Прямой исход не аннулируется при отказе на обратном плече
-    assert p_nd_A < p_nd_B_unconditional, "Прямой риск < безусловный риск обратного"
+
+def test_ops_mileage_and_load_factor_are_consistent():
+    o = pipe()["ops"]
+    assert 0 <= o["km_empty"] <= o["km_total"]
+    assert 0 < o["load_factor_pct"] <= 100.0
+    assert 0 < o["tkm_actual"] <= o["tkm_ref"] * 1.05
+    assert o["kg_per_flight_km"] == pytest.approx(o["delivered_kg"] / o["km_total"], rel=0.01)
 
 
 # ---------------------------------------------------------------------------
-# T32 — Детерминированный порядок при равных затратах
+# Сквозная интеграция: стратегия → операции → KPI
 # ---------------------------------------------------------------------------
 
-def test_T32_lexicographic_order():
-    """Лексикографический порядок: energy < time < id при одинаковых рублях."""
-    # Имитируем две альтернативы с одинаковым served/tkm/cost
-    obj_a = (1000.0, 50.0, -500_000.0)  # (served, tkm, -tco)
-    obj_b = (1000.0, 50.0, -450_000.0)  # меньший tco → лучше (−cost больше)
-    from app.network_opt import _lex_better
-    assert _lex_better(obj_b, obj_a), "Меньшие затраты должны быть лучше"
-    assert not _lex_better(obj_a, obj_b), "Большие затраты хуже"
-    obj_equal_a = (1000.0, 50.0, -500_000.0)
-    obj_equal_b = (1000.0, 50.0, -500_000.0)
-    assert not _lex_better(obj_equal_a, obj_equal_b), "Равные не лучше"
+def test_ops_uses_exactly_the_fleet_and_ports_chosen_by_strategy():
+    r = pipe("budget-high")
+    chosen_assets = {a["id"] for a in r["decision"]["details"]["fleet_assets"]}
+    ops_assets = {a["id"] for a in r["ops"]["assets"]}
+    assert ops_assets == chosen_assets
+    assert set(r["ops"]["port_cycles"]) <= set(r["decision"]["selected_port_ids"])
+    ports_of_assets = {a["port"] for a in r["decision"]["details"]["fleet_assets"]}
+    assert ports_of_assets <= set(r["decision"]["selected_port_ids"])
 
 
-def test_T32_safety_before_comparison():
-    """Борт с критическим дефектом исключён независимо от экономики."""
-    asset = FleetAsset(
-        id="faulty", aircraft_type_id="uas-small-5kg",
-        home_port_id="port-korsakov-main", current_port_id="port-korsakov-main",
-        status="available",
-        components=[ComponentState(component="motor", critical_defect=True, health_pct=10.0)],
-    )
-    assert asset.has_critical_defect, "Борт с критическим дефектом должен быть отмечен"
-    # Экономия не компенсирует критический дефект
+def test_ops_flights_follow_strategic_quota():
+    r = pipe("budget-mid")
+    quota = {}
+    plan_res = plan("budget-mid")
+    for c in plan_res.cycles:
+        quota[(c["port"], c["type"], c["settlement"], c["kind"])] = c["cycles"]
+    assert quota
+    assert r["ops"]["cycles"] <= sum(quota.values()) * 1.25 + len(quota) + 5   # квота × запас + округление по звеньям
 
 
-# ---------------------------------------------------------------------------
-# T33 — Preview не мутирует состояние
-# ---------------------------------------------------------------------------
-
-def test_T33_optimize_preview_no_mutation(monkeypatch):
-    """POST /api/v3/optimize не изменяет состояние брони или выбранных портов."""
-    r1 = client.post("/api/v3/optimize",
-                      json={"budget_id": "budget-low", "month": 7, "scenario": "base"},
-                      auth=_auth)
-    assert r1.status_code == 200
-    assert r1.json()["note"] == "preview — не создаёт брони, не утверждает закупки."
-    # Второй запрос с другими параметрами: предыдущий не изменён
-    r2 = client.post("/api/v3/optimize",
-                      json={"budget_id": "budget-high", "month": 7, "scenario": "base"},
-                      auth=_auth)
-    assert r2.status_code == 200
-    # Оба ответа независимы
-    d1 = r1.json()["decision"]["total_capex_rub"]
-    d2 = r2.json()["decision"]["total_capex_rub"]
-    # Высокий бюджет → более высокий или равный CAPEX
-    assert d2 >= d1, f"Больший бюджет должен давать не меньший CAPEX: {d1} vs {d2}"
+def test_budget_change_propagates_to_network_fleet_and_delivered_mass():
+    low, mid, high = (pipe(b) for b in ("budget-low", "budget-mid", "budget-high"))
+    assert low["decision"]["selected_port_ids"] != high["decision"]["selected_port_ids"]
+    assert low["ops"]["delivered_kg"] < mid["ops"]["delivered_kg"] < high["ops"]["delivered_kg"]
+    assert low["decision"]["total_capex_rub"] < high["decision"]["total_capex_rub"]
 
 
-def test_T33_ablation_no_state_change():
-    """GET /api/v3/ablation не изменяет состояние демо-сессии."""
-    state_before = client.get("/api/demo/state", auth=_auth).json()
-    clock_before = state_before["clock"]
-    bookings_before = state_before["bookings"]
-    # Запускаем абляцию
-    client.get("/api/v3/ablation?budget_id=budget-mid", auth=_auth)
-    # Состояние не изменилось
-    state_after = client.get("/api/demo/state", auth=_auth).json()
-    assert state_after["clock"] == clock_before, "Демо-часы не должны измениться"
-    assert state_after["bookings"] == bookings_before, "Брони не должны измениться"
+def test_demand_change_propagates_to_orders_and_unserved_mass():
+    low, base, high = (pipe(scenario=s)["ops"] for s in ("low", "base", "high"))
+    assert low["demand_kg"] < base["demand_kg"] < high["demand_kg"]
+    assert high["unserved_kg"] > base["unserved_kg"] > low["unserved_kg"] - 1e-6
 
 
-# ---------------------------------------------------------------------------
-# T34 — Экономическая сверка с контрольным сценарием §9
-# ---------------------------------------------------------------------------
-
-def test_T34_economic_metrics_no_double():
-    """Метрики без двойного учёта: CAPEX + OPEX = total_cash."""
-    fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=7, scenario=DemandScenario.BASE)
-    budget = BUDGET_BY_ID["budget-mid"]
-    decision = optimize_network("t", budget, PORT_CANDIDATES, AIRCRAFT_TYPES,
-                                SETTLEMENTS, fc, EXISTING_FLEET)
-    total_cash = decision.total_capex_rub + decision.total_opex_per_month_rub * budget.horizon_months
-    # Убеждаемся, что total_cash <= budget
-    assert total_cash <= budget.total_limit_rub + 1.0, \
-        f"TCO {total_cash:.0f} > бюджет {budget.total_limit_rub:.0f}"
+def test_weather_change_propagates_to_strategy_and_execution():
+    calm, storm = pipe(weather_id="calm"), pipe(weather_id="storm")
+    assert storm["decision"]["demand_satisfied_kg"] < calm["decision"]["demand_satisfied_kg"]
+    assert storm["decision"]["fleet_plan"] != calm["decision"]["fleet_plan"]
+    assert storm["ops"]["cycles"] < calm["ops"]["cycles"]
 
 
-def test_T34_zero_served_no_cost_per_kg():
-    """При нулевом обслуживании ₽/кг = None (N/A, не деление на ноль)."""
-    budget = BudgetScenario(
-        id="zero", name="Нулевой", capex_limit_rub=0.0,
-        opex_limit_per_month_rub=0.0, total_limit_rub=0.0,
-    )
-    fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=7, scenario=DemandScenario.BASE)
-    decision = optimize_network("t", budget, PORT_CANDIDATES, AIRCRAFT_TYPES,
-                                SETTLEMENTS, fc, EXISTING_FLEET)
-    if decision.solver_status == SolverStatus.INFEASIBLE:
-        assert decision.demand_satisfied_kg == 0.0
-        assert decision.cost_per_kg_rub is None, "При нулевом обслуживании ₽/кг = None"
+def test_unavailable_aircraft_is_not_dispatched():
+    r = pipe(unavailable=("asset-s1",))
+    cycles = {a["id"]: a["cycles"] for a in r["ops"]["assets"]}
+    assert cycles["asset-s1"] == 0
+    assert any(v > 0 for k, v in cycles.items() if k != "asset-s1")
+    assert r["ops"]["unavailable_assets"] == ["asset-s1"]
 
 
-def test_T34_control_scenario():
-    """Контрольный расчёт §9: baseline < full по доле спроса и ₽/кг."""
-    fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=7, scenario=DemandScenario.BASE)
-    budget = BUDGET_BY_ID["budget-mid"]
-    base = baseline_decision(SETTLEMENTS, fc, AIRCRAFT_TYPES, PORT_CANDIDATES,
-                              EXISTING_FLEET, budget.horizon_months)
-    full = optimize_network("t", budget, PORT_CANDIDATES, AIRCRAFT_TYPES,
-                            SETTLEMENTS, fc, EXISTING_FLEET)
-    base_pct = base.demand_satisfied_kg / base.demand_total_kg * 100 if base.demand_total_kg > 0 else 0
-    full_pct = full.demand_satisfied_kg / full.demand_total_kg * 100 if full.demand_total_kg > 0 else 0
-    # Полная оптимизация должна обслуживать не меньше чем базовая
-    assert full_pct >= base_pct, \
-        f"Полная оптимизация {full_pct:.1f}% < базовая {base_pct:.1f}%"
+def test_orders_are_conserved_and_delivery_never_exceeds_demand():
+    o = pipe()["ops"]
+    assert o["orders_delivered"] + o["orders_undelivered"] <= o["orders_total"]
+    assert o["delivered_kg"] + o["unserved_kg"] == pytest.approx(o["demand_kg"], rel=1e-3)
+    assert 0 <= o["delivered_kg"] <= o["demand_kg"]
+    assert o["demand_served_pct"] == pytest.approx(o["delivered_kg"] / o["demand_kg"] * 100, abs=0.05)
+
+
+def test_backload_reduces_empty_mileage_in_the_same_network():
+    r = pipe()
+    res_plan = plan()
+    fc = forecasts()
+    base_cfg = dict(seed=0)
+    from app.pipeline import run_ops
+    with_b = run_ops(res_plan, fc, fm.get_weather("calm"), ops_sim.OpsConfig(backload=True, **base_cfg), BUDGET_BY_ID["budget-mid"])
+    without = run_ops(res_plan, fc, fm.get_weather("calm"), ops_sim.OpsConfig(backload=False, **base_cfg), BUDGET_BY_ID["budget-mid"])
+    assert with_b["empty_km_pct"] < without["empty_km_pct"]
+    assert r["ops"]["empty_km_pct"] == pytest.approx(with_b["empty_km_pct"], abs=0.01)
+
+
+def test_queue_priority_grows_with_waiting_and_emergency_outranks_commercial():
+    mk = lambda cls: ops_sim.Order("o", "a", "b", "cargo", 1.0, 0.0, cls, ops_sim.CLASS_SLA_H[cls])
+    c = mk("COMMERCIAL")
+    assert c.priority(40.0, "priority_aging") > c.priority(1.0, "priority_aging")           # защита от голодания
+    assert mk("EMERGENCY").priority(1.0, "priority_aging") > mk("COMMERCIAL").priority(1.0, "priority_aging")
+    old = ops_sim.Order("old", "a", "b", "cargo", 1.0, 0.0, "COMMERCIAL", 96.0)
+    new = ops_sim.Order("new", "a", "b", "cargo", 1.0, 10.0, "COMMERCIAL", 96.0)
+    em = ops_sim.Order("em", "a", "b", "cargo", 1.0, 10.0, "EMERGENCY", 6.0)
+    assert old.priority(20.0, "fifo") > new.priority(20.0, "fifo")             # FIFO: только порядок поступления
+    assert em.priority(20.0, "fifo") == new.priority(20.0, "fifo")             # FIFO не знает классов
+
+
+def test_weather_event_detects_problem_flights_and_recomputes():
+    ev = weather_event(budget=BUDGET_BY_ID["budget-mid"], month=7, scenario=DemandScenario.BASE,
+                       from_weather_id="calm", to_weather_id="storm")
+    assert ev["problem_detected"] is True
+    assert ev["from_weather"]["id"] == "calm" and ev["to_weather"]["id"] == "storm"
+    assert ev["affected_kg"] > 0 and ev["affected_flows"]
+    assert ev["alternative_plan"]
+    assert ev["delta_vs_current_kg"] != 0
 
 
 # ---------------------------------------------------------------------------
-# T18-T34 API-уровень: коды ответов
+# Честная базовая стратегия и абляция
+# ---------------------------------------------------------------------------
+
+def test_baseline_has_same_inputs_budget_and_goes_through_same_ops_engine():
+    r = pipe(baseline=True)
+    b = BUDGET_BY_ID["budget-mid"]
+    base = r["baseline"]
+    assert base["ops"]["demand_kg"] == pytest.approx(r["ops"]["demand_kg"], abs=0.01)   # тот же спрос и заявки
+    assert base["ops"]["weather"] == r["ops"]["weather"]
+    assert base["ops"]["policy"] == "fifo" and r["ops"]["policy"] == "priority_aging"
+    bs = base["summary"]
+    assert bs["capex_rub"] <= b.capex_limit_rub + 1
+    assert bs["cash_total_rub"] <= b.total_limit_rub * 1.001
+    assert not set(base["decision"]["selected_port_ids"]) & UNCONFIRMED_PORTS
+
+
+def test_reported_effect_matches_independent_ops_results_and_may_have_either_sign():
+    r = pipe(baseline=True)
+    eff = r["kpi"]["values"]["effect_vs_baseline"]
+    assert eff["plan_served_pct"] == r["ops"]["demand_served_pct"]
+    assert eff["baseline_served_pct"] == r["baseline"]["ops"]["demand_served_pct"]
+    assert eff["delta_served_pp"] == pytest.approx(eff["plan_served_pct"] - eff["baseline_served_pct"], abs=0.02)
+
+
+def test_ablation_levels_are_real_experiments():
+    res = ablation_comparison(SETTLEMENTS, forecasts(), AIRCRAFT_TYPES, PORT_CANDIDATES, EXISTING_FLEET,
+                              BUDGET_BY_ID["budget-mid"], PlanOptions(weather=fm.get_weather("calm"), ridges=list(RIDGES)))
+    assert res["same_inputs"] is True
+    lv = {l["level"]: l for l in res["levels"]}
+    assert list(lv) == ["baseline", "placement", "weather", "backload", "queue", "technical"]
+    assert lv["baseline"]["status"] == "FEASIBLE"
+    assert lv["baseline"]["network"] != lv["placement"]["network"]                     # размещение действительно меняется
+    assert lv["backload"]["empty_km_pct"] < lv["weather"]["empty_km_pct"]               # обратная загрузка меняет холостой пробег
+    assert lv["queue"]["medical_served_pct"] != lv["backload"]["medical_served_pct"]    # очередь перераспределяет объём
+    assert lv["technical"]["served_kg"] == lv["queue"]["served_kg"]                     # уровень не меняет объём, только риск отказов
+    assert lv["technical"]["expected_lost_kg"] < lv["queue"]["expected_lost_kg"]
+    assert res["improvement_pp"] == pytest.approx(res["full_served_pct"] - res["baseline_served_pct"], abs=0.02)
+    for l in res["levels"]:
+        assert l["capex_rub"] <= BUDGET_BY_ID["budget-mid"].capex_limit_rub + 1
+
+
+# ---------------------------------------------------------------------------
+# KPI заказчика
+# ---------------------------------------------------------------------------
+
+def test_every_kpi_declares_formula_unit_source_and_horizon():
+    items = pipe(baseline=True)["kpi"]["items"]
+    assert set(items) == set(KPI_SPEC)
+    for k, it in items.items():
+        for field in ("formula", "unit", "source", "horizon"):
+            assert it.get(field), (k, field)
+
+
+def test_kpi_values_come_from_ops_and_plan_not_constants():
+    r = pipe()
+    v = r["kpi"]["values"]
+    assert v["delivered_kg_month"] == pytest.approx(r["ops"]["delivered_kg"], abs=0.01)
+    assert v["unserved_kg_month"] == pytest.approx(r["ops"]["unserved_kg"], abs=0.05)
+    assert v["ontime_pct"] == r["ops"]["ontime_pct"]
+    assert 0 < v["population_coverage_pct"] <= 100
+    assert 0 < v["settlements_coverage_pct"] <= 100
+
+
+def test_kpi_without_operational_run_marks_ontime_unavailable():
+    d = pipe()
+    from app.network_opt import PlanResult
+    res = plan()
+    k = compute_kpi(res.decision, SETTLEMENTS, BUDGET_BY_ID["budget-mid"], ops=None)
+    assert k["items"]["ontime_pct"]["available"] is False
+    assert k["items"]["ontime_pct"]["value"] is None
+    assert d["ops"]["ontime_pct"] is not None
+
+
+# ---------------------------------------------------------------------------
+# API
 # ---------------------------------------------------------------------------
 
 def test_api_v3_access_control():
-    """V3 API доступны только диспетчеру."""
-    r = client.get("/api/v3/territory")  # без auth
-    assert r.status_code == 401
-    r = client.get("/api/v3/territory", auth=("SUP-1", "wrong"))
-    assert r.status_code == 401
+    assert client.get("/api/v3/territory").status_code == 401
+    assert client.get("/api/v3/territory", auth=("SUP-1", "wrong")).status_code == 401
+    assert client.post("/api/v3/optimize", json={}).status_code == 401
 
 
-def test_api_v3_optimize_invalid_budget():
-    """POST /api/v3/optimize с неизвестным budget_id → 400."""
-    r = client.post("/api/v3/optimize",
-                    json={"budget_id": "nonexistent", "month": 7, "scenario": "base"},
-                    auth=_auth)
-    assert r.status_code == 400
+def test_api_v3_validation_errors():
+    for body in ({"budget_id": "nope"}, {"scenario": "nope"}, {"weather_id": "nope"}):
+        assert client.post("/api/v3/optimize", json=body, auth=_auth).status_code == 400
 
 
-def test_api_v3_optimize_all_budgets():
-    """Все три бюджета возвращают 200 с solver_status."""
-    for bid in ["budget-low", "budget-mid", "budget-high"]:
-        r = client.post("/api/v3/optimize",
-                        json={"budget_id": bid, "month": 7, "scenario": "base"},
-                        auth=_auth)
-        assert r.status_code == 200, f"{bid}: {r.text}"
-        d = r.json()["decision"]
-        assert d["solver_status"] in ("OPTIMAL", "FEASIBLE", "INFEASIBLE", "UNKNOWN"), d
-
-
-def test_api_v3_reachability():
-    """GET /api/v3/reachability возвращает все поселения."""
-    r = client.get("/api/v3/reachability?port_id=port-korsakov-main&type_id=uas-small-5kg",
-                   auth=_auth)
+def test_api_optimize_returns_full_chain_in_one_response():
+    r = client.post("/api/v3/optimize", json={"budget_id": "budget-mid", "month": 7, "scenario": "base",
+                                              "weather_id": "calm", "include_baseline": True}, auth=_auth)
     assert r.status_code == 200
-    data = r.json()
-    assert len(data["settlements"]) == len(SETTLEMENTS)
-    for s in data["settlements"]:
-        assert "reachable" in s and "distance_km" in s
+    j = r.json()
+    for key in ("inputs", "demand", "decision", "ops", "kpi", "baseline", "plan_summary", "ports_detail", "settlements"):
+        assert key in j
+    assert j["demand"]["reconciliation"]["duplicate_keys"] == 0
+    assert j["decision"]["solver_status"] in ("OPTIMAL", "FEASIBLE", "INFEASIBLE", "UNKNOWN")
+    assert j["ops"]["delivered_kg"] > 0
+    assert j["kpi"]["values"]["effect_vs_baseline"] is not None
 
 
-def test_api_v3_reliability_weibull():
-    """POST /api/v3/reliability: Вейбулл Δa=0 → p=0."""
-    r = client.post("/api/v3/reliability", json={
-        "components": [{"component": "battery", "eta": 500, "beta": 2.5, "hours": 0, "delta": 0}]
-    }, auth=_auth)
-    assert r.status_code == 200
-    assert r.json()["p_system_fail"] == 0.0, "При Δa=0 p_fail должна быть 0"
+def test_api_optimize_is_preview_and_does_not_touch_demo_state():
+    before = client.get("/api/demo/state", auth=_auth).json()
+    client.post("/api/v3/optimize", json={"budget_id": "budget-low"}, auth=_auth)
+    client.get("/api/v3/ablation?budget_id=budget-mid", auth=_auth)
+    after = client.get("/api/demo/state", auth=_auth).json()
+    assert after["clock"] == before["clock"]
+    assert after["bookings"] == before["bookings"]
+
+
+def test_api_weather_terrain_and_ablation_endpoints():
+    assert len(client.get("/api/v3/weather-scenarios", auth=_auth).json()["scenarios"]) == len(fm.WEATHER_SCENARIOS)
+    t = client.get("/api/v3/terrain", auth=_auth).json()
+    assert len(t["experiments"]) == 4
+    a = client.get("/api/v3/ablation?budget_id=budget-mid&weather_id=calm", auth=_auth).json()
+    assert len(a["levels"]) == 6
+    ev = client.post("/api/v3/weather-event", json={"budget_id": "budget-mid", "from_weather_id": "calm",
+                                                    "to_weather_id": "storm"}, auth=_auth)
+    assert ev.status_code == 200
+
+
+def test_api_reliability_weibull_literal():
+    r = client.post("/api/v3/reliability", json={"components": [
+        {"component": "battery", "eta": 500, "beta": 2.5, "hours": 185, "delta": 1.5}]}, auth=_auth).json()
+    expected = 1.0 - math.exp((185 / 500) ** 2.5 - (186.5 / 500) ** 2.5)
+    assert r["p_system_fail"] == pytest.approx(expected, abs=1e-6)
+    zero = client.post("/api/v3/reliability", json={"components": [
+        {"component": "battery", "eta": 500, "beta": 2.5, "hours": 0, "delta": 0}]}, auth=_auth).json()
+    assert zero["p_system_fail"] == 0.0
+
+
+def test_weibull_system_failure_of_independent_components():
+    p1 = weibull_conditional_failure(500, 2.5, 185, 1.5)
+    p2 = weibull_conditional_failure(300, 2.0, 100, 1.5)
+    assert system_failure_prob([p1, p2]) == pytest.approx(1 - (1 - p1) * (1 - p2))
+    assert system_failure_prob([]) == 0.0

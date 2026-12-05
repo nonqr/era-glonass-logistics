@@ -1,7 +1,7 @@
 """Прогноз среднемесячного спроса по OD-парам (D[i,j,g,m,s]).
 
 Модель: D_in[i,g,m,s] = N_i * q[g,m,s] * k_season + D_org
-Раздельно: входящий и исходящий спрос.
+Исходящий спрос — маргинал той же OD-матрицы (не отдельный поток): без дублирования.
 Результат — матрица грузопотоков + агрегаты.
 
 Данные СИНТЕТИЧЕСКИЕ. При наличии реального журнала заявок q и коэффициенты
@@ -9,9 +9,9 @@
 """
 from __future__ import annotations
 
-import math
 from typing import Dict, List, Optional, Tuple
 
+from app.flight_model import haversine_km  # noqa: F401  (реэкспорт)
 from app.domain_v3 import (
     DemandForecast, DemandParameters, DemandScenario, Settlement,
 )
@@ -50,6 +50,8 @@ def build_od_matrix(
     scenario: DemandScenario = DemandScenario.BASE,
     *,
     split_to_origins: Optional[List[str]] = None,  # ID поселений-отправителей
+    independent_outgoing: Optional[Dict[Tuple[str, str], float]] = None,  # {(поселение, категория): кг/мес}
+    outgoing_hub_id: str = "korsakov",
 ) -> List[DemandForecast]:
     """Строит OD-матрицу для всех пар i→j, категорий g и сценария s.
 
@@ -94,32 +96,57 @@ def build_od_matrix(
                     notes="Синтетика. q = предположение; реальные данные требуют журнала.",
                 ))
 
-    # Добавляем исходящий спрос от малых/удалённых поселений → Корсаков (обратная загрузка)
-    main_hubs = ["korsakov"]
-    for src in settlements:
-        if src.id in main_hubs:
-            continue
-        for params in params_list:
-            d_out = settlement_demand_in(src, params, month, scenario) * 0.4  # ~40% от входящего
-            if d_out <= 0:
+    # Исходящий спрос НЕ добавляется отдельным потоком: в OD он уже содержится как
+    # строки «источник → получатель» (см. V3.0 §6.1: не дублировать одну заявку в двух
+    # матрицах). Независимо заданный исходящий спрос учитывается только в части, которая
+    # превышает уже вошедшую в OD.
+    if independent_outgoing:
+        implied: Dict[Tuple[str, str], float] = {}
+        for f in forecasts:
+            implied[(f.origin_id, f.category)] = implied.get((f.origin_id, f.category), 0.0) + f.demand_kg
+        for (src_id, category), target_kg in sorted(independent_outgoing.items()):
+            extra = target_kg - implied.get((src_id, category), 0.0)
+            if extra <= 1e-9 or src_id == outgoing_hub_id:
                 continue
-            mean_mass = _mean_mass(params.category)
-            for hub_id in main_hubs:
-                orders = round(d_out / mean_mass, 1) if mean_mass > 0 else 0.0
-                forecasts.append(DemandForecast(
-                    origin_id=src.id,
-                    destination_id=hub_id,
-                    category=params.category,
-                    scenario=scenario,
-                    month=month,
-                    demand_kg=round(d_out, 2),
-                    demand_orders=orders,
-                    mean_mass_kg=mean_mass,
-                    source="parametric_model",
-                    notes="Исходящий спрос (обратная загрузка). Оценка 40% от входящего.",
-                ))
+            mean_mass = _mean_mass(category)
+            forecasts.append(DemandForecast(
+                origin_id=src_id, destination_id=outgoing_hub_id, category=category,
+                scenario=scenario, month=month, demand_kg=round(extra, 2),
+                demand_orders=round(extra / mean_mass, 1) if mean_mass > 0 else 0.0,
+                mean_mass_kg=mean_mass, source="independent_outgoing",
+                notes="Независимый исходящий спрос сверх уже вошедшего в OD."))
+    return _merge_duplicate_keys(forecasts)
 
-    return forecasts
+
+def _merge_duplicate_keys(forecasts: List[DemandForecast]) -> List[DemandForecast]:
+    """Один ключ (origin, destination, category) — одна строка: дубли суммируются, не множатся."""
+    merged: Dict[Tuple[str, str, str], DemandForecast] = {}
+    for f in forecasts:
+        key = (f.origin_id, f.destination_id, f.category)
+        if key not in merged:
+            merged[key] = f
+        else:
+            m = merged[key]
+            m.demand_kg = round(m.demand_kg + f.demand_kg, 2)
+            m.demand_orders = round(m.demand_orders + f.demand_orders, 1)
+    return list(merged.values())
+
+
+def od_reconciliation(forecasts: List[DemandForecast]) -> Dict:
+    """Сверка OD: суммы входящего и исходящего совпадают, дублей ключей нет."""
+    keys = [(f.origin_id, f.destination_id, f.category) for f in forecasts]
+    inbound: Dict[str, float] = {}
+    outbound: Dict[str, float] = {}
+    for f in forecasts:
+        inbound[f.destination_id] = inbound.get(f.destination_id, 0.0) + f.demand_kg
+        outbound[f.origin_id] = outbound.get(f.origin_id, 0.0) + f.demand_kg
+    tot = sum(f.demand_kg for f in forecasts)
+    return {"total_kg": round(tot, 2), "od_rows": len(forecasts),
+            "duplicate_keys": len(keys) - len(set(keys)),
+            "sum_inbound_kg": round(sum(inbound.values()), 2),
+            "sum_outbound_kg": round(sum(outbound.values()), 2),
+            "outbound_by_origin": {k: round(v, 2) for k, v in sorted(outbound.items())},
+            "inbound_by_destination": {k: round(v, 2) for k, v in sorted(inbound.items())}}
 
 
 def _mean_mass(category: str) -> float:
@@ -131,19 +158,11 @@ def aggregate_demand(forecasts: List[DemandForecast]) -> Dict[str, float]:
     """Суммарный спрос по поселениям и категориям."""
     by_dest: Dict[str, float] = {}
     by_cat: Dict[str, float] = {}
+    by_orig: Dict[str, float] = {}
     total = 0.0
     for f in forecasts:
+        by_orig[f.origin_id] = by_orig.get(f.origin_id, 0.0) + f.demand_kg
         by_dest[f.destination_id] = by_dest.get(f.destination_id, 0.0) + f.demand_kg
         by_cat[f.category] = by_cat.get(f.category, 0.0) + f.demand_kg
         total += f.demand_kg
-    return {"by_destination": by_dest, "by_category": by_cat, "total_kg": round(total, 1)}
-
-
-def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    """Расстояние по дуге большого круга, км."""
-    R = 6371.0
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    dphi = math.radians(lat2 - lat1)
-    dlam = math.radians(lng2 - lng1)
-    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlam / 2) ** 2
-    return R * 2 * math.asin(min(1.0, math.sqrt(a)))
+    return {"by_destination": by_dest, "by_origin": by_orig, "by_category": by_cat, "total_kg": round(total, 1)}

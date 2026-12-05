@@ -99,6 +99,25 @@ button.btn{width:100%;margin-top:6px;padding:8px 16px}
         <option value="11">Ноябрь</option><option value="12">Декабрь</option>
       </select>
     </div>
+    <div style="margin-bottom:8px">
+      <label>Погодный сценарий</label>
+      <select id="weatherSel">
+        <option value="calm" selected>Слабый ветер 4 м/с (юг)</option>
+        <option value="wind_west">Западный ветер 9 м/с</option>
+        <option value="wind_north">Северный ветер 9 м/с</option>
+        <option value="wind_east">Восточный ветер 9 м/с</option>
+        <option value="storm">Шторм 14 м/с (порывы 20)</option>
+        <option value="fog">Туман (видимость 400 м)</option>
+      </select>
+    </div>
+    <div style="margin-bottom:8px">
+      <label>Недоступный борт (ТО/ремонт)</label>
+      <select id="assetOutSel">
+        <option value="" selected>Все борта доступны</option>
+        <option value="asset-s1">asset-s1 (малый, наработка 185 ч)</option>
+        <option value="asset-s2">asset-s2 (малый, наработка 310 ч)</option>
+      </select>
+    </div>
     <button class="btn" id="optimizeBtn" onclick="runOptimize()">▶ Запустить оптимизатор</button>
     <div id="optimStatus" style="font-size:.78rem;color:var(--text-3);margin-top:6px"></div>
   </div>
@@ -117,6 +136,7 @@ button.btn{width:100%;margin-top:6px;padding:8px 16px}
 <main class="main">
   <div class="tabs">
     <div class="tab active" onclick="switchTab('overview')">Обзор</div>
+    <div class="tab" onclick="switchTab('exec')">Исполнение и KPI</div>
     <div class="tab" onclick="switchTab('demand')">Спрос</div>
     <div class="tab" onclick="switchTab('ablation')">Сравнение стратегий</div>
     <div class="tab" onclick="switchTab('reliability')">Надёжность</div>
@@ -145,6 +165,24 @@ button.btn{width:100%;margin-top:6px;padding:8px 16px}
     </div>
   </div>
 
+  <!-- EXEC -->
+  <div class="tab-content" id="tab-exec">
+    <div class="card">
+      <h2>Стратегия против честной базовой стратегии</h2>
+      <p style="font-size:.78rem;color:var(--text-3);margin-bottom:8px">Оба варианта: те же бюджет, спрос, погода, кандидаты порты и начальный парк, один и тот же оперативный движок. Эффект может быть нулевым или отрицательным — показывается как есть.</p>
+      <table id="compareTable"><thead><tr><th>Показатель</th><th>Базовая</th><th>Стратегия</th></tr></thead><tbody></tbody></table>
+    </div>
+    <div class="card">
+      <h2>KPI заказчика (расчёт оперативного контура)</h2>
+      <table id="kpiTable"><thead><tr><th>KPI</th><th>Значение</th><th>Единица</th><th>Формула</th><th>Источник</th><th>Горизонт</th></tr></thead><tbody></tbody></table>
+    </div>
+    <div class="card">
+      <h2>Очередь и причины задержек</h2>
+      <table id="classTable"><thead><tr><th>Класс заявок</th><th>Заявок</th><th>Доставлено</th><th>В срок</th><th>P95 ожидания, ч</th></tr></thead><tbody></tbody></table>
+      <div id="holdsBox" class="note-box" style="margin-top:8px"></div>
+    </div>
+  </div>
+
   <!-- DEMAND -->
   <div class="tab-content" id="tab-demand">
     <div class="card">
@@ -170,13 +208,13 @@ button.btn{width:100%;margin-top:6px;padding:8px 16px}
       <p style="font-size:.78rem;color:var(--text-3);margin-bottom:12px">Все уровни считаются на одних входах (спрос, бюджет, парк). Проценты не суммируются.</p>
       <div id="ablationChart"></div>
       <table id="ablationTable" style="margin-top:12px">
-        <thead><tr><th>Уровень</th><th>Описание</th><th>Порты</th><th>Борта</th><th>Спрос %</th><th>CAPEX ₽</th><th>₽/кг</th></tr></thead>
+        <thead><tr><th>Уровень</th><th>Описание</th><th>Порты</th><th>Борта</th><th>Спрос %</th><th>Δ п.п.</th><th>Холостой пробег %</th><th>Мед. %</th><th>Малые %</th><th>TCO ₽/кг</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
     <div class="note-box">
-      Контрольный иллюстративный сценарий (V3.0 §9): базовая стратегия vs полная оптимизация.
-      Затраты и метрики вычисляются программой.
+      Каждый уровень — отдельный расчёт с изменённым механизмом планирования при равных входах; константы эффекта не используются.
+      Значения — плановая (агрегатная месячная) оценка; оперативная проверка расписанием — на вкладке «Исполнение и KPI». Эффект уровня может быть нулевым или отрицательным.
     </div>
   </div>
 
@@ -291,56 +329,117 @@ async function runOptimize() {
   const budget_id = document.getElementById('budgetSel').value;
   const scenario = document.getElementById('demandSel').value;
   const month = parseInt(document.getElementById('monthSel').value);
+  const weather_id = document.getElementById('weatherSel').value;
+  const out = document.getElementById('assetOutSel').value;
 
   try {
     const [optRes, ablRes, demRes] = await Promise.all([
       fetch('/api/v3/optimize', {
         method:'POST', credentials:'include',
         headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({budget_id, scenario, month}),
+        body: JSON.stringify({budget_id, scenario, month, weather_id,
+          unavailable_assets: out ? [out] : [], include_baseline: true}),
       }).then(r=>r.json()),
-      fetch(`/api/v3/ablation?budget_id=${budget_id}&scenario=${scenario}&month=${month}`,
+      fetch(`/api/v3/ablation?budget_id=${budget_id}&scenario=${scenario}&month=${month}&weather_id=${weather_id}`,
         {credentials:'include'}).then(r=>r.json()),
       fetch(`/api/v3/demands?month=${month}&scenario=${scenario}`,
         {credentials:'include'}).then(r=>r.json()),
     ]);
 
+    if (!optRes.decision) throw new Error(optRes.detail || 'сервер вернул ошибку');
     G.decision = optRes.decision;
     G.kpi = optRes.kpi;
+    G.ops = optRes.ops;
+    G.run = optRes;
     G.ablation = ablRes;
     G.demandData = demRes;
 
     renderKPI(optRes);
+    renderExec(optRes);
     renderPortsResult(optRes);
     renderAblation(ablRes);
     renderDemand(demRes, optRes);
-    status.innerHTML = `✓ Готово за ${optRes.decision.runtime_ms}мс`;
+    status.innerHTML = `✓ Готово за ${optRes.elapsed_s} с (план + исполнение + базовая стратегия)`;
   } catch(e) {
     status.innerHTML = `✗ Ошибка: ${e.message}`;
   }
   btn.disabled = false;
 }
 
+function fmtNum(v, digits) {
+  if (v === null || v === undefined || Number.isNaN(v)) return 'недоступно';
+  return Number(v).toLocaleString('ru', {maximumFractionDigits: digits === undefined ? 1 : digits});
+}
+
 function renderKPI(optRes) {
-  const d = optRes.decision, k = optRes.kpi;
-  const pct = d.demand_total_kg > 0 ? (d.demand_satisfied_kg/d.demand_total_kg*100).toFixed(1) : '—';
-  document.getElementById('kpi-served').textContent = pct + '%';
-  document.getElementById('kpi-served-abs').textContent =
-    `${Math.round(d.demand_satisfied_kg)} / ${Math.round(d.demand_total_kg)} кг/мес`;
-  document.getElementById('kpi-cover-pop').textContent = d.coverage_pct.toFixed(1) + '%';
-  document.getElementById('kpi-cover-sett').textContent =
-    `Поселений: ${d.coverage_settlements_pct.toFixed(1)}%`;
-  document.getElementById('kpi-tkm').textContent = d.tkm_ref ? d.tkm_ref.toFixed(1) : '—';
-  document.getElementById('kpi-capex').textContent =
-    Math.round(d.total_capex_rub/1000) + ' тыс. ₽';
-  document.getElementById('kpi-opex').textContent =
-    'OPEX/мес: ' + Math.round(d.total_opex_per_month_rub/1000) + ' тыс. ₽';
-  document.getElementById('kpi-cpkg').textContent =
-    d.cost_per_kg_rub ? Math.round(d.cost_per_kg_rub) + ' ₽' : '—';
-  document.getElementById('kpi-cptkm').textContent =
-    d.cost_per_tkm_rub ? '₽/т·км: ' + Math.round(d.cost_per_tkm_rub).toLocaleString('ru') : '';
+  const d = optRes.decision, o = optRes.ops || {}, kv = (optRes.kpi || {}).values || {};
+  const hasOps = o.delivered_kg !== undefined && o.demand_kg !== undefined;
+  const planPct = d.demand_total_kg > 0 ? d.demand_satisfied_kg / d.demand_total_kg * 100 : null;
+  document.getElementById('kpi-served').textContent = hasOps ? fmtNum(o.demand_served_pct) + '%' : fmtNum(planPct) + '%';
+  document.getElementById('kpi-served-abs').textContent = hasOps
+    ? `исполнение: ${fmtNum(o.delivered_kg, 0)} / ${fmtNum(o.demand_kg, 0)} кг/мес · план MILP: ${fmtNum(d.demand_satisfied_kg, 0)} кг`
+    : `${fmtNum(d.demand_satisfied_kg, 0)} / ${fmtNum(d.demand_total_kg, 0)} кг/мес (только план)`;
+  document.getElementById('kpi-cover-pop').textContent = fmtNum(d.coverage_pct) + '%';
+  document.getElementById('kpi-cover-sett').textContent = `Поселений: ${fmtNum(d.coverage_settlements_pct)}%`;
+  document.getElementById('kpi-tkm').textContent = hasOps ? fmtNum(o.tkm_ref, 2) : (d.tkm_ref ? fmtNum(d.tkm_ref, 2) : 'недоступно');
+  document.getElementById('kpi-capex').textContent = Math.round(d.total_capex_rub / 1000) + ' тыс. ₽';
+  document.getElementById('kpi-opex').textContent = 'OPEX/мес (план): ' + Math.round(d.total_opex_per_month_rub / 1000) + ' тыс. ₽';
+  const cpk = kv.cost_per_kg_tco !== undefined ? kv.cost_per_kg_tco : d.cost_per_kg_rub;
+  const cpt = kv.cost_per_tkm_tco !== undefined ? kv.cost_per_tkm_tco : d.cost_per_tkm_rub;
+  document.getElementById('kpi-cpkg').textContent = cpk ? Math.round(cpk).toLocaleString('ru') + ' ₽' : 'недоступно';
+  document.getElementById('kpi-cptkm').textContent = cpt ? '₽/т·км: ' + Math.round(cpt).toLocaleString('ru') : '₽/т·км: недоступно';
   document.getElementById('kpi-status').textContent = d.solver_status;
-  document.getElementById('kpi-ms').textContent = d.runtime_ms + 'мс · ' + d.selected_port_ids.length + ' порт(а)';
+  document.getElementById('kpi-ms').textContent = d.runtime_ms + ' мс · ' + d.selected_port_ids.length + ' порт(а) · gap ' +
+    (d.gap_pct === null || d.gap_pct === undefined ? 'н/д' : d.gap_pct + '%');
+}
+
+function kpiValueText(it) {
+  if (!it.available) return 'недоступно' + (it.note ? ' (' + it.note + ')' : '');
+  const v = it.value;
+  if (v && typeof v === 'object') {
+    return `Δ спроса ${v.delta_served_pp > 0 ? '+' : ''}${v.delta_served_pp} п.п. ` +
+           `(${v.baseline_served_pct}% → ${v.plan_served_pct}%); ` +
+           `Δ ₽/кг ${v.delta_tco_per_kg === null ? 'недоступно' : (v.delta_tco_per_kg > 0 ? '+' : '') + v.delta_tco_per_kg}`;
+  }
+  return fmtNum(v, 2);
+}
+
+function renderExec(optRes) {
+  const items = Object.values((optRes.kpi || {}).items || {});
+  document.querySelector('#kpiTable tbody').innerHTML = items.map(it =>
+    `<tr><td><b>${it.title}</b></td><td>${kpiValueText(it)}</td><td>${it.unit}</td>` +
+    `<td style="font-size:.72rem">${it.formula}</td><td style="font-size:.72rem">${it.source}</td><td>${it.horizon}</td></tr>`).join('');
+
+  const ps = optRes.plan_summary, bs = (optRes.baseline || {}).summary;
+  const rows = [
+    ['Портов / бортов', 'ports', 'assets'],
+  ];
+  const line = (label, key, suffix) => {
+    const f = x => (x && x[key] !== null && x[key] !== undefined) ? fmtNum(x[key], 2) + (suffix || '') : 'недоступно';
+    return `<tr><td>${label}</td><td>${bs ? f(bs) : 'недоступно'}</td><td>${ps ? f(ps) : 'недоступно'}</td></tr>`;
+  };
+  document.querySelector('#compareTable tbody').innerHTML = [
+    line('Портов', 'ports'), line('Бортов', 'assets'),
+    line('Доставлено, % спроса (исполнение)', 'ops_served_pct', '%'),
+    line('Доставлено, кг', 'ops_served_kg'),
+    line('В срок, %', 'ontime_pct', '%'),
+    line('Малые поселения, % доставлено', 'small_delivered_pct', '%'),
+    line('Экстренные заявки, % доставлено', 'emergency_delivered_pct', '%'),
+    line('Холостой пробег, %', 'empty_km_pct', '%'),
+    line('TCO, ₽/кг', 'tco_per_kg'), line('Денежная стоимость, ₽/кг', 'cash_per_kg'),
+    line('CAPEX, ₽', 'capex_rub'), line('Итого за горизонт (cash), ₽', 'cash_total_rub'),
+  ].join('');
+
+  const o = optRes.ops || {};
+  const cls = o.by_class || {};
+  document.querySelector('#classTable tbody').innerHTML = Object.entries(cls).map(([k, c]) =>
+    `<tr><td>${k}</td><td>${c.orders}</td><td>${c.delivered} (${fmtNum(c.delivered_pct)}%)</td>` +
+    `<td>${c.ontime} (${fmtNum(c.ontime_pct)}%)</td><td>${fmtNum(c.p95_wait_h)}</td></tr>`).join('');
+  const h = o.holds || {};
+  document.getElementById('holdsBox').innerHTML =
+    `Причины, по которым борт не вылетел: погода — ${h.weather}, нет свободной зарядки — ${h.no_charger}, ` +
+    `консолидация (малая загрузка) — ${h.low_load}, бюджет OPEX — ${h.budget}, низкая отдача кг/₽ — ${h.efficiency}. ` +
+    `Рейсов: ${o.cycles}; отказов бортов: ${o.failures}.`;
 }
 
 function renderPortsResult(optRes) {
@@ -374,7 +473,7 @@ function renderPortsResult(optRes) {
 function renderAblation(abl) {
   const tbody = document.getElementById('ablationTable').querySelector('tbody');
   const chart = document.getElementById('ablationChart');
-  const maxPct = Math.max(...(abl.levels||[]).map(l => l.served_pct));
+  const maxPct = Math.max(1e-9, ...(abl.levels||[]).map(l => l.served_pct));
   chart.innerHTML = (abl.levels||[]).map(l => {
     const w = maxPct > 0 ? (l.served_pct/maxPct*100).toFixed(1) : 0;
     return `<div class="ablation-bar">
@@ -385,13 +484,17 @@ function renderAblation(abl) {
   }).join('');
   tbody.innerHTML = (abl.levels||[]).map(l => {
     const isBase = l.level === 'baseline';
+    const dpp = l.delta_served_pp_vs_prev;
     return `<tr ${isBase?'style="color:var(--text-2)"':''}>
       <td><b>${l.level}</b></td>
       <td style="font-size:.75rem">${l.description}</td>
       <td>${l.ports}</td><td>${l.assets}</td>
-      <td>${l.served_pct}%</td>
-      <td>${(l.total_cash_rub/1000).toFixed(0)}K</td>
-      <td>${l.cost_per_kg_rub ? Math.round(l.cost_per_kg_rub) : '—'}</td>
+      <td>${fmtNum(l.served_pct, 2)}%</td>
+      <td>${dpp === null || dpp === undefined ? '—' : (dpp > 0 ? '+' : '') + dpp}</td>
+      <td>${fmtNum(l.empty_km_pct)}</td>
+      <td>${fmtNum(l.medical_served_pct)}</td>
+      <td>${fmtNum(l.small_served_pct)}</td>
+      <td>${l.tco_per_kg ? Math.round(l.tco_per_kg) : 'недоступно'}</td>
     </tr>`;
   }).join('');
 }
@@ -419,7 +522,7 @@ function renderDemand(dem, optRes) {
 
 function switchTab(id) {
   document.querySelectorAll('.tab').forEach((t, i) => {
-    const ids = ['overview','demand','ablation','reliability'];
+    const ids = ['overview','exec','demand','ablation','reliability'];
     t.classList.toggle('active', ids[i] === id);
   });
   document.querySelectorAll('.tab-content').forEach(c =>
