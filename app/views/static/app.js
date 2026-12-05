@@ -184,40 +184,50 @@ function renderSlots() {
 }
 
 // ---------- dispatcher queue ----------
-function proposalCard(p, ev) {
+function proposalCard(p) {
   const opt = p.option;
   const onTime = opt && opt.delivery_ready <= p.requested_by_utc;
-  let box = "";
-  if (!opt) {
-    box = `<div class="badbox">Подтверждённого варианта выдачи сейчас нет.<br>Причина: ${esc(p.conflict_reason || "—")}</div>`;
-  } else if (onTime) {
-    box = `<div class="explain">План: ${esc(opt.kind === "reserve" ? "воздушный резерв" : "штатный рейс")} ${esc(opt.slot_id)} · вылет ${hhmm(opt.departure)}Z · выдача ${hhmm(opt.delivery_ready)}Z${opt.reserve_cost_rub ? ` · резерв ${opt.reserve_cost_rub} ₽` : ""}</div>`;
-  } else {
-    box = `<div class="warnbox">Запрошенный срок ${hhmm(p.requested_by_utc)}Z недостижим. Ближайший выполнимый: ${hhmm(opt.delivery_ready)}Z (${esc(opt.slot_id)}).<br>Причина: ${esc(p.conflict_reason || "закрытие сектора")}</div>`;
-  }
-  const actions = opt ? `<div class="row">
-      <button class="btn-acc" onclick="acceptProposal('${esc(p.request_id)}')">Зафиксировать срок</button>
-    </div>` : "";
-  return `<div class="card">
-    <h3>${esc(p.request_id)} → ${hhmm(p.proposed_by_utc)}Z ${onTime ? '<span class="status-chip chip-ok">в срок</span>' : '<span class="status-chip chip-warn">перенос</span>'}</h3>
-    <div class="kv">
-      <span class="k">Запрос поставщика</span><span>выдача до ${hhmm(p.requested_by_utc)}Z (исходный, сохранён)</span>
-    </div>
-    ${box}${actions}
-  </div>`;
+  const request = S.state.requests.find(item => item.id === p.request_id);
+  const status = !opt ? ["bad", "Без рейса"] : onTime ? ["ok", "В срок"] : ["warn", "Перенос"];
+  const reason = p.conflict_reason ? `<p class="reason">${esc(p.conflict_reason)}</p>` : "";
+  const flight = opt ? `<p class="flight">${opt.kind === "reserve" ? "Воздушный резерв" : "Штатный рейс"} · ${esc(opt.slot_id)} · вылет ${hhmm(opt.departure)} UTC</p>` : "";
+  const action = opt && planView === "closure"
+    ? `<button class="btn-acc" data-book="${esc(p.request_id)}">Зафиксировать срок</button>` : "";
+  return `<article class="card">
+    <div class="record-head"><h3>${esc(p.request_id)}</h3><span class="status-chip chip-${status[0]}">${status[1]}</span></div>
+    ${request?.label ? `<p class="record-meta">${esc(request.label)}</p>` : ""}
+    <dl class="times"><div><dt>Запрошено до</dt><dd>${hhmm(p.requested_by_utc)}</dd></div>
+    <div><dt>Выдача по плану</dt><dd>${opt ? hhmm(p.proposed_by_utc) : "—"}</dd></div></dl>
+    ${flight}${reason}${action}
+  </article>`;
 }
 
 async function acceptProposal(rid) {
-  try {
-    const res = await post(`/api/book/${rid}`, {});
-    if (!res.ok) {
-      alert("Фиксация отклонена (HTTP " + res.http_status + "): " + (res.reason || ""));
-    } else if (res.replay) {
-      console.info("Повтор запроса вернул прежний результат:", res.booking_id);
-    }
-  } catch (error) { return fail(error); }
-  refreshAll().catch(fail);
+  const proposal = S.plan.closure.proposals.find(item => item.request_id === rid);
+  const res = await post("/api/book/" + encodeURIComponent(rid), {proposal, revision: S.plan.closure.revision});
+  if (!res.ok) {
+    alert("Фиксация отклонена (HTTP " + res.http_status + "): " + (res.reason || ""));
+  } else if (res.replay) {
+    console.info("Повтор запроса вернул прежний результат:", res.booking_id);
+  }
+  await refreshAll();
 }
+
+let planView = "closure";
+el("queue").addEventListener("change", event => {
+  if (event.target.id !== "queuePlan") return;
+  planView = event.target.value;
+  renderQueue();
+  el("queuePlan").focus();
+});
+el("queue").addEventListener("click", async event => {
+  const button = event.target.closest("[data-book]");
+  if (!button) return;
+  button.disabled = true;
+  try { await acceptProposal(button.dataset.book); }
+  catch (error) { fail(error); }
+  finally { button.disabled = false; }
+});
 
 function renderQueue() {
   const q = el("queue");
@@ -225,8 +235,8 @@ function renderQueue() {
   const sim = `<div class="card"><small>Операторские события, брони и эффект в демо — <b>симуляция</b>. Ревизия <span class="mono">${esc(S.plan.revision)}</span>, оценка на ${hhmm(S.plan.evaluated_at_utc)}Z, правила ${esc(S.plan.rules_version)}.</small></div>`;
   const branchNote = `<div class="card"><h3>Ветка: ${esc(S.state.branch_label)}</h3></div>`;
   const jf = (S.plan.joint_feasibility || []).map(n => `<div class="explain">Совместимость веток: ${esc(n)}</div>`).join("");
-  const cl = (S.plan.closure.proposals || []).map(p => proposalCard(p, S.plan.closure)).join("");
-  const notes = (S.plan.closure.notes || []).slice(1).map(n => `<div class="explain">${esc(n)}</div>`).join("");
+  const cl = (S.plan[planView].proposals || []).map(proposalCard).join("");
+  const notes = (S.plan[planView].notes || []).slice(1).map(n => `<div class="explain">${esc(n)}</div>`).join("");
   const strategies = S.plan.strategies ? Object.entries(S.plan.strategies).map(([branch, c]) => {
     const row = (label, m) => `<tr><td>${label}</td><td>${m.requested_met}/${m.requests}</td><td>${m.accepted_met}</td><td>${m.delay_min} мин</td><td>${m.reserve_cost_rub} ₽</td><td>${m.unserved.join(", ") || "—"}</td></tr>`;
     return `<div class="card"><h3>Сравнение стратегий: ${esc(branch === "baseline" ? "штатная" : "закрытие")}</h3>
@@ -237,7 +247,8 @@ function renderQueue() {
     <div class="row"><input id="extraTime" type="time" value="08:58">
     <button id="extraRun">Рассчитать на копии</button></div>
     <div id="extraResult"></div></div>`;
-  q.innerHTML = branchNote + sim + cl + jf + notes + strategies;
+  q.innerHTML = `<label class="wide">План выдачи <select id="queuePlan"><option value="closure">При закрытии сектора</option><option value="baseline">Штатный</option></select></label>` + branchNote + sim + cl + jf + notes + strategies;
+  el("queuePlan").value = planView;
   el("queue").insertAdjacentHTML("beforeend", extra);
   el("extraRun").onclick = () => runExtraWindow(el("extraTime").value);
 }

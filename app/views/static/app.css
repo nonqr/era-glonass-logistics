@@ -76,3 +76,8 @@ body.role-supplier #order:not([hidden]) { display: block; align-self: start; bac
 .tab-page > *, .card { min-width: 0; }
 .card table { display: block; overflow-x: auto; }
 @media (max-height: 820px) { .work { padding-top: var(--s-2); gap: var(--s-2); } #map { min-height: 230px; } }
+
+#queue .record-head, #queue .times { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; align-items: baseline; }
+#queue .record-head { justify-content: space-between; }
+#queue .times dd { margin: 0; font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+#queue .record-meta, #queue .times dt { color: var(--text-2); }
