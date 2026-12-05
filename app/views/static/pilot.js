@@ -22,8 +22,11 @@
   host.innerHTML = `<header class="atlas-title"><div><h1>Якутск <span>→</span> Нижний Бестях</h1></div></header>
   <div class="atlas-layout">
     <section class="atlas-map" aria-label="Схема сети доставки">
-    <div class="atlas-map-head"><h2>Карта рейса</h2><a href="/rfmap">Погода <span aria-hidden="true">↗</span></a></div>
-      <div class="route-options" aria-label="Вариант рейса">${options.map((o,i)=>`<button type="button" data-route="${i}">${o.label}</button>`).join("")}</div>
+      <div class="atlas-map-head">
+        <h2>Карта рейса</h2>
+        <div class="route-options" role="group" aria-label="Вариант рейса">${options.map((o,i)=>`<button type="button" data-route="${i}">${o.label}</button>`).join("")}</div>
+        <a href="/rfmap">Погода <span aria-hidden="true">↗</span></a>
+      </div>
     <div class="terrain"><span class="map-key">1 центр · 4 ПВЗ</span>
     <svg class="flight-lines" viewBox="0 0 1000 500" preserveAspectRatio="none" aria-hidden="true">
       <defs>
