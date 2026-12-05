@@ -15,7 +15,7 @@ async function api(path, opts) {
     const detail = (await r.json().catch(() => ({}))).detail;
     throw new Error(r.status === 401
       ? "Требуется вход (HTTP 401). Обновите страницу и введите логин и пароль: диспетчер — /dispatcher, поставщик — /supplier."
-      : `${detail || "Доступ запрещён"} (HTTP 403). Этот логин не открывает панель диспетчера: кабинет поставщика — /supplier.`);
+      : `${detail || "Доступ запрещён"} (HTTP 403).`);
   }
   return r.json();
 }
@@ -61,7 +61,6 @@ function chip(status) {
 async function refreshAll() {
   if (IS_SUPPLIER) {
     document.querySelector('[data-tab="supplier"]')?.click();
-    el("order").hidden = false;
     document.querySelector(".controls").hidden = true;
     document.querySelector("nav").hidden = true;
     return renderSupplier();
@@ -276,8 +275,14 @@ async function renderSupplier() {
   const st = await api("/api/requests");
   if (!st.ok) throw new Error(st.detail || "Кабинет недоступен");
   S.clock = st.clock;
+  const canEdit = IS_SUPPLIER && st.can_create;
+  el("order").hidden = !canEdit;
+  document.body.classList.toggle("supplier-readonly", IS_SUPPLIER && !canEdit);
+  const title = IS_SUPPLIER ? `<div class="section-title">${canEdit ? "Мои заявки" : "Просмотр заявок"} </div>` : "";
+  const access = IS_SUPPLIER && !canEdit
+    ? '<p class="card">Вы вошли как диспетчер. Чтобы создать заявку, откройте кабинет в приватном окне и войдите под логином поставщика (SUP-1 или SUP-2).</p>'
+    : "";
   const reqs = st.requests || [];
-  if (!reqs.length) { sp.innerHTML = "<p>Нет заявок поставщика.</p>"; return; }
   const cards = [];
   for (const r of reqs) {
     const det = await api(`/api/requests/${r.id}`);
@@ -285,7 +290,7 @@ async function renderSupplier() {
     const hist = (r.history || []).map(h => `<li>${hhmm(h.at)}Z — ${esc(h.what)}</li>`).join("");
     const evHtml = evs.map(e => `<li>${hhmm(e.at_utc)}Z — ${esc(e.message)}</li>`).join("");
     const proposed = (S.plan && S.plan.closure.proposals || []).find(p => p.request_id === r.id);
-    const edit = location.pathname === "/supplier" && !det.accepted_deadline_utc
+    const edit = canEdit && !det.accepted_deadline_utc
       ? `<button type="button" class="req-edit" data-edit="${esc(r.id)}">Изменить параметры</button>` : "";
     const reached = { submitted: 1, proposed: 2, accepted: 3, rescheduled: 3, at_risk: 3, conflict: 3 }[r.status] || 1;
     const stepCls = i => (i < reached ? "done" : i === reached ? (["at_risk", "conflict"].includes(r.status) ? "warn" : "done") : "");
@@ -307,8 +312,7 @@ async function renderSupplier() {
       ${evHtml ? `<small>События кабинета:</small><ul class="timeline mono">${evHtml}</ul>` : ""}
     </div>`);
   }
-  sp.innerHTML = (IS_SUPPLIER ? `<div class="section-title">Мои заявки и отслеживание доставки</div>` : "") +
-    `<div class="card"><small>Кабинет поставщика (локальная тестовая роль). Права проверяются на сервере: доступны только его заявки.</small></div>` + cards.join("");
+  sp.innerHTML = title + access + (cards.join("") || "<p>Нет заявок.</p>");
 }
 
 // ---------- layers ----------

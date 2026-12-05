@@ -55,7 +55,7 @@ async def run_rfmap_scenario(target, url, password):
 
         # 5a. Подложка OSM, глифы и русские названия: слои созданы, подписи реально отрисованы
         layers = await js("S.map.getStyle().layers.map(l => l.id)")
-        for layer in ("grid-circles", "grid-labels", "grid-names", "metar-circles", "metar-labels",
+        for layer in ("weather-field", "grid-circles", "grid-labels", "grid-names", "metar-circles", "metar-labels",
                       "point-markers", "point-labels", "route-line"):
             assert layer in layers, f"нет слоя {layer}: {layers}"
         assert await js("S.map.getStyle().glyphs.startsWith(location.origin + '/static/fonts/')")
@@ -72,6 +72,17 @@ async def run_rfmap_scenario(target, url, password):
         assert await js("S.map.getLayoutProperty('grid-names', 'visibility')") == "none"
         await js("(() => { const c = document.getElementById('lyrCities'); c.checked = true; c.dispatchEvent(new Event('change')); })()")
         assert await js("S.map.getLayoutProperty('grid-names', 'visibility')") == "visible"
+
+        await until("S.map.getStyle().sources['weather-field-src'].url?.startsWith('data:image/png') && S.map.isSourceLoaded('weather-field-src')")
+        assert await js("el('weatherCoverage').textContent.includes('между узлами')")
+        await js("el('lyrWeather').click()")
+        assert await js("S.map.getLayoutProperty('weather-field', 'visibility')") == "none"
+        await js("el('lyrWeather').click()")
+        assert await js("S.map.getLayoutProperty('weather-field', 'visibility')") == "visible"
+
+        await js("el('weatherMetric').value = 'wind'; el('weatherMetric').dispatchEvent(new Event('change'))")
+        assert await js("el('weatherLegend').textContent.includes('15+ м/с')")
+        await until("S.map.isSourceLoaded('weather-field-src')")
 
         # 6. Проверяем попап: отправляем событие клика на точку сетки (Москва)
         popup = await js("""(async () => {

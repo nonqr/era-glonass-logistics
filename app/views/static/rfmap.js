@@ -19,6 +19,8 @@ const S = {
   assessMarkers: [],
   metar: null,
   weatherGrid: null,
+  weatherNodes: [],
+  weatherStale: false,
 };
 
 // Опорные точки погоды для двух населённых пунктов, не координаты объектов.
@@ -76,6 +78,15 @@ async function initMap() {
     ['metar-src','grid-src','route-src','point-src'].forEach(id =>
       map.addSource(id, {type:'geojson', data:{type:'FeatureCollection',features:[]}}));
 
+    const [[west, south], [east, north]] = ZONE_BOUNDS;
+    map.addSource('weather-field-src', {
+      type: 'image',
+      url: document.createElement('canvas').toDataURL(),
+      coordinates: [[west, north], [east, north], [east, south], [west, south]],
+    });
+    map.addLayer({id:'weather-field', type:'raster', source:'weather-field-src',
+      paint:{'raster-fade-duration':0, 'raster-opacity':0.36}});
+
     // Слои
     map.addLayer({id:'route-line', type:'line', source:'route-src',
       filter:['==',['get','type'],'route'],
@@ -86,20 +97,20 @@ async function initMap() {
 
     map.addLayer({id:'grid-circles', type:'circle', source:'grid-src',
       paint:{
-        'circle-radius': 22,
+        'circle-radius': 6,
         'circle-color': ['get','color'],
-        'circle-opacity': 0.5,
-        'circle-stroke-color': ['get','color'],
+        'circle-opacity': 1,
+        'circle-stroke-color': '#fff',
         'circle-stroke-width': 1.5,
       }});
     map.addLayer({id:'grid-labels', type:'symbol', source:'grid-src',
-      layout:{'text-field':['get','weather_line'],'text-font':FONT,'text-size':11,'text-allow-overlap':true},
+      layout:{'text-field':['get','weather_line'],'text-font':FONT,'text-size':11,'text-offset':[0,-1.3],'text-allow-overlap':true},
       paint:{'text-color':'#0a1f44','text-halo-color':'#ffffff','text-halo-width':2}});
     // Названия городов-ориентиров (русские) — под кругом оценки; показываем всегда,
     // иначе их вытесняют подписи METAR (они выше по порядку слоёв и размещаются первыми)
     map.addLayer({id:'grid-names', type:'symbol', source:'grid-src',
       layout:{'text-field':['get','label'],'text-font':FONT,'text-size':12,
-              'text-anchor':'top','text-offset':[0,2.0],'text-allow-overlap':true},
+              'text-anchor':'top','text-offset':[0,1.15],'text-allow-overlap':true},
       paint:{'text-color':'#0a1f44','text-halo-color':'#ffffff','text-halo-width':2}});
 
     map.addLayer({id:'metar-circles', type:'circle', source:'metar-src',
@@ -125,9 +136,9 @@ async function initMap() {
 
     // Загружаем данные (погодной сетке нужен выбранный профиль БАС)
     await uasReady;
-    await Promise.all([loadMETAR(), loadWeatherGrid()]);
     updateLayers();
-    el('rfStatus').textContent = '✓ карта готова';
+    el('weatherMetric').addEventListener('change', renderWeatherField);
+    await Promise.all([loadMETAR(), loadWeatherGrid()]);
   };
 
   map.once('style.load', setupMap);
@@ -146,46 +157,111 @@ async function loadUAS() {
 }
 
 async function loadMETAR() {
-  el('rfStatus').textContent = 'загрузка METAR…';
   try {
     const r = await API.get('/api/rf/metar');
+    if (!r.ok) throw new Error('METAR недоступен');
     S.metar = r;
     renderMETAR(r.observations || []);
     const stale = r.cache === 'stale' ? ' (кеш устарел)' : '';
     el('dataSources').textContent = `Источники: METAR — ${r.source}${stale}`;
   } catch(e) {
-    el('rfStatus').textContent = '⚠ METAR недоступен';
+    el('dataSources').textContent = 'METAR недоступен';
   }
 }
 
+let weatherRevision = 0;
 async function loadWeatherGrid() {
+  const revision = ++weatherRevision;
   el('rfStatus').textContent = 'загрузка погоды…';
-  const uasId = el('uasSelect').value || 'demo-quadcopter-3kg';
-  const payload = parseFloat(el('payloadKg').value) || 0;
-  try {
-    // Загружаем погоду для всех точек сетки через единственный запрос Open-Meteo
-    // (несколько точек через /api/rf/weather потребуют много запросов — используем точку за точкой асинхронно)
-    const promises = RF_GRID.map(pt =>
-      API.get(`/api/rf/weather?lat=${pt.lat}&lng=${pt.lng}`)
-        .then(wr => ({...pt, weather: wr}))
-        .catch(() => ({...pt, weather: null}))
-    );
-    const results = await Promise.all(promises);
-    S.weatherGrid = results;
-    // Параллельно запрашиваем оценку зон
-    const assessPromises = results.map(r => {
-      if (!r.weather) return Promise.resolve({...r, assess: null});
-      return API.post('/api/rf/assess', {lat: r.lat, lng: r.lng, uas_id: uasId, payload_kg: payload})
-        .then(a => ({...r, assess: a}))
-        .catch(() => ({...r, assess: null}));
-    });
-    const assessed = await Promise.all(assessPromises);
-    S.weatherGrid = assessed;
-    renderWeatherGrid(assessed);
-    el('rfStatus').textContent = '✓ погода загружена';
-  } catch(e) {
-    el('rfStatus').textContent = '⚠ ошибка загрузки погоды';
+  const params = {
+    uas_id: el('uasSelect').value || 'demo-quadcopter-3kg',
+    payload_kg: Number(el('payloadKg').value),
+  };
+  const batch = await API.post('/api/rf/weather-grid', params).catch(() => null);
+  const local = !batch?.ok;
+  // Используем прежний кэш опорных точек, когда прогноз всей зоны недоступен.
+  const cities = await Promise.all(RF_GRID.map(async pt => {
+    if (!local) {
+      const node = batch.nodes.find(n => n.lat === pt.lat && n.lng === pt.lng);
+      return {...pt, assess: node, weather: {current: node?.current, cache: batch.cache, source: batch.source}};
+    }
+    const weather = await API.get(`/api/rf/weather?lat=${pt.lat}&lng=${pt.lng}`).catch(() => null);
+    const assess = weather?.ok
+      ? await API.post('/api/rf/assess', {...params, lat: pt.lat, lng: pt.lng}).catch(() => null)
+      : null;
+    return {...pt, assess, weather};
+  }));
+  if (revision !== weatherRevision) return;
+  S.weatherGrid = cities;
+  renderWeatherGrid(cities);
+  S.weatherNodes = local
+    ? cities.map(pt => ({...pt, current: pt.weather?.current, level: pt.assess?.level}))
+    : batch.nodes;
+  S.weatherStale = batch?.cache === 'stale' || cities.some(pt => pt.weather?.cache === 'stale');
+  renderWeatherField();
+}
+
+const WEATHER_SCALES = {
+  risk: {
+    stops: ['green', 'yellow', 'orange', 'red'].map((level, i) => [i, LEVEL_COLOR[level], LEVEL_RU[level]]),
+    value: node => ['green', 'yellow', 'orange', 'red'].indexOf(node.level),
+  },
+  wind: {
+    stops: [[0, '#178586', '0 м/с'], [5, '#d6a11b', '5 м/с'], [10, '#d55e24', '10 м/с'], [15, '#c3283a', '15+ м/с']],
+    value: node => node.current?.wind_speed_10m,
+  },
+  temperature: {
+    stops: [[-35, '#26368c', '−35 °C'], [-20, '#2975bf', '−20 °C'], [0, '#6e9a98', '0 °C'], [20, '#ce7832', '+20 °C']],
+    value: node => node.current?.temperature_2m,
+  },
+};
+function renderWeatherField() {
+  const scale = WEATHER_SCALES[el('weatherMetric').value];
+  const stops = scale.stops.map(([value, hex]) => ({
+    value, rgb: hex.slice(1).match(/../g).map(channel => parseInt(channel, 16)),
+  }));
+  const samples = S.weatherNodes.map(node => ({...node, value: scale.value(node)})).filter(node =>
+    Number.isFinite(node.value) && (scale !== WEATHER_SCALES.risk || node.value >= 0));
+  el('weatherLegend').innerHTML = scale.stops.map(([, color, label]) =>
+    `<span><i class="sq" style="background:${color}"></i>${label}</span>`).join('');
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (samples.length >= 2) {
+    const [[west, south], [east, north]] = ZONE_BOUNDS;
+    const longitudeScale = Math.cos((south + north) / 2 * Math.PI / 180);
+    const image = ctx.createImageData(canvas.width, canvas.height);
+    for (let y = 0; y < canvas.height; y++) {
+      const lat = north - (north - south) * (y + .5) / canvas.height;
+      for (let x = 0; x < canvas.width; x++) {
+        const lng = west + (east - west) * (x + .5) / canvas.width;
+        let weightSum = 0;
+        let valueSum = 0;
+        for (const sample of samples) {
+          const squared = (lat - sample.lat) ** 2 + ((lng - sample.lng) * longitudeScale) ** 2;
+          const weight = 1 / Math.max(squared, 1e-8);
+          weightSum += weight;
+          valueSum += weight * sample.value;
+        }
+        const value = Math.max(stops[0].value, Math.min(stops.at(-1).value, valueSum / weightSum));
+        const hi = stops.findIndex((stop, i) => i > 0 && value <= stop.value);
+        const low = stops[hi - 1], high = stops[hi];
+        const mix = (value - low.value) / (high.value - low.value);
+        const offset = (y * canvas.width + x) * 4;
+        for (let channel = 0; channel < 3; channel++) {
+          image.data[offset + channel] = low.rgb[channel] + (high.rgb[channel] - low.rgb[channel]) * mix;
+        }
+        image.data[offset + 3] = 255;
+      }
+    }
+    ctx.putImageData(image, 0, 0);
   }
+  S.map.getSource('weather-field-src').updateImage({url: canvas.toDataURL()});
+  const covered = samples.length >= 2;
+  el('weatherCoverage').textContent = covered
+    ? `Оценка между узлами прогноза · узлов с данными: ${samples.length} из ${S.weatherNodes.length}${S.weatherStale ? ' · устаревший кэш' : ''}`
+    : 'Для заливки недостаточно данных';
+  el('rfStatus').textContent = covered ? 'Погода загружена' : 'Неполные данные о погоде';
 }
 
 // =========================================================================
@@ -243,7 +319,9 @@ function updateLayers() {
   const vis = v => v ? 'visible' : 'none';
   const show = (ids, on) => ids.forEach(id => S.map.getLayer(id) && S.map.setLayoutProperty(id, 'visibility', vis(on)));
   show(['metar-circles','metar-labels'], el('lyrMetar').checked);
-  show(['grid-circles','grid-labels'], el('lyrWeather').checked);
+  show(['weather-field','grid-circles','grid-labels'], el('lyrWeather').checked);
+  el('weatherMetric').disabled = !el('lyrWeather').checked;
+  el('zoneLegend').hidden = !el('lyrWeather').checked;
   show(['grid-names'], el('lyrCities').checked);                  // «Города-ориентиры»
   show(['point-markers','point-labels'], el('lyrZones').checked); // «Зоны оценки (по клику)»
 }

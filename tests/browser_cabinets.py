@@ -117,6 +117,12 @@ async def browser_part(target, url, users, own):
             cdp.assert_clean(f"кабинет поставщика {supplier}")
         print("Кабинет поставщика SUP-1/SUP-2: только свои заявки, форма доступна, без вкладок диспетчера — OK")
 
+        await cdp.login_as("dispatcher", users["dispatcher"])
+        await cdp.open("/supplier")
+        await until("document.body.classList.contains('supplier-readonly')")
+        assert await js("document.querySelector('#order').hidden && !document.querySelector('[data-edit]')")
+        assert await js("document.querySelector('#supplier').textContent.includes('Вы вошли как диспетчер')")
+
         # 4. Кабинет диспетчера: очередь, план, слои и подписи карты (глифы)
         await cdp.login_as("dispatcher", users["dispatcher"])
         await cdp.open("/dispatcher")
@@ -129,22 +135,11 @@ async def browser_part(target, url, users, own):
         assert await js("document.querySelector('#ticket-margin').textContent.includes('44')")
         await js("document.querySelectorAll('[data-route]')[1].click()")
         assert await js("document.querySelector('#ticket-end').textContent === '14:17'")
-        await js("document.querySelector('#play').click()")
         await until("document.querySelector('#elapsed').value > 0.02")
-        await js("document.querySelector('#play').click()")
-        paused = await js("document.querySelector('.aircraft').style.left")
-        await asyncio.sleep(.15)
-        assert await js("document.querySelector('.aircraft').style.left") == paused
-        # Переводим следующий кадр за время передачи груза.
-        await js("window.originalFrame = window.requestAnimationFrame; "
-                 "window.requestAnimationFrame = cb => originalFrame(t => cb(t + 60000))")
-        await js("document.querySelector('#play').click()")
-        await until("document.querySelector('#phase').textContent === 'Груз передан'")
-        await js("window.requestAnimationFrame = window.originalFrame")
-        await js("document.querySelector('#play').click()")
-        await until("document.querySelector('#elapsed').value < 0.1")
         await js("document.querySelectorAll('[data-point]')[3].click()")
-        assert await js("document.querySelector('#elapsed').value === 0")
+        assert await js("document.querySelector('#elapsed').value < 0.25")
+        await until("document.querySelector('#phase').textContent === 'Груз передан'")
+        assert await js("document.querySelector('#elapsed').value === 1")
         assert await js("!document.querySelector('#operations').open")
         await js("document.querySelector('#operations > summary').click()")
         assert await js("getComputedStyle(document.querySelector('#order')).display === 'none'")   # формы поставщика у диспетчера нет

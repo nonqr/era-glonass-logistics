@@ -81,3 +81,5 @@ body.role-supplier #order:not([hidden]) { display: block; align-self: start; bac
 #queue .record-head { justify-content: space-between; }
 #queue .times dd { margin: 0; font-size: 1.4rem; font-variant-numeric: tabular-nums; }
 #queue .record-meta, #queue .times dt { color: var(--text-2); }
+
+body.role-supplier.supplier-readonly .work { grid-template-columns: minmax(0, 1fr); }
