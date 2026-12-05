@@ -163,8 +163,10 @@ def set_branch(branch: str):
 
 @app.post("/api/requests")
 def api_create_request(body: dict, user: str = Depends(principal)):
-    if user == "dispatcher" or body.get("supplier_id", user) != user:
-        raise HTTPException(403, "Создание доступно владельцу заявки")
+    if user == "dispatcher":
+        raise HTTPException(403, "Для создания заявки войдите как поставщик")
+    if body.get("supplier_id", user) != user:
+        raise HTTPException(403, "Создавать заявки можно только для своего кабинета")
     mass = body.get("mass_g", 3000)
     if type(mass) is not int or mass <= 0:
         raise HTTPException(422, "Укажите положительную массу в граммах")
@@ -231,7 +233,8 @@ def api_list_requests(supplier_id: Optional[str] = None, user: str = Depends(pri
             raise HTTPException(403, "Чужой кабинет")
         supplier_id = user
     reqs = state.supplier_requests(supplier_id) if supplier_id else state.requests
-    return {"ok": True, "clock": state.clock, "requests": [r.model_dump() for r in reqs], "simulation": True}
+    return {"ok": True, "clock": state.clock, "requests": [r.model_dump() for r in reqs],
+            "can_create": user != "dispatcher", "simulation": True}
 
 
 @app.get("/api/requests/{request_id}")
@@ -494,6 +497,40 @@ def rf_assess_point(body: dict):
         "note": "оценочные данные — не является официальным разрешением",
         "simulation": "demo" in uas.model.lower(),
     }
+
+
+# Узлы по всей зоне пилота и две подписанные точки на карте.
+RF_WEATHER_NODES = [
+    (lat, lng) for lat in (61.86, 61.99, 62.12) for lng in (129.55, 129.815, 130.08)
+] + [(62.03, 129.73), (61.96, 129.91)]
+
+
+@app.post("/api/rf/weather-grid", dependencies=[Depends(dispatcher)])
+def rf_weather_grid(body: dict):
+    """Погодные узлы зоны пилота, полученные одним запросом прогноза."""
+    uas = DEMO_UAS.get(body.get("uas_id", "demo-quadcopter-3kg"))
+    payload = body.get("payload_kg", 0)
+    if uas is None or type(payload) not in (int, float) or not 0 <= payload < float("inf"):
+        raise HTTPException(422, "Проверьте профиль БАС и массу груза")
+    try:
+        forecast = open_meteo_points(RF_WEATHER_NODES)
+    except Exception as exc:
+        raise HTTPException(503, "Прогноз для зоны недоступен") from exc
+
+    nodes = []
+    for i, point in forecast["points"].items():
+        lat, lng = RF_WEATHER_NODES[i]
+        current = point["current"]
+        assessment = assess_zone(
+            uas=uas, payload_kg=payload, weather=point if current else None,
+            wind_dir_deg=current.get("wind_direction_10m") or 0,
+        )
+        nodes.append({
+            "lat": lat, "lng": lng, "current": current,
+            "level": assessment.level, "hard_blocks": assessment.hard_blocks,
+            "warnings": assessment.warnings, "data_quality": assessment.data_quality,
+        })
+    return {"ok": True, "nodes": nodes, "cache": forecast["cache"], "source": forecast["source"]}
 
 
 @app.get("/api/rf/metar", dependencies=[Depends(dispatcher)])

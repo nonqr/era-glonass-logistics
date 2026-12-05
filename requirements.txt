@@ -4,3 +4,5 @@ pytest
 httpx
 websockets
 requests
+numpy
+scipy

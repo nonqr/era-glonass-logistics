@@ -1,68 +1,68 @@
-:root {--ink:#152f40;--cyan:#80dcf6;--lime:#dbf981;--bg:#f1f4f3}
+:root {--ink:#152f40;--cyan:#80dcf6;--bg:#f1f4f3}
 body.atlas-app {overflow:auto;color:var(--ink);background:var(--bg)}
-.atlas-app .app {display:grid;grid-template-columns:188px minmax(0,1fr);height:auto;min-height:100vh}
+.atlas-app .app {display:grid;grid-template-columns:200px minmax(0,1fr);height:auto;min-height:100vh}
 .atlas-app .shell {display:block;height:auto;min-width:0;overflow:visible}
 .dispatch-rail {position:sticky;top:0;height:100vh;padding:28px 12px;background:#102938;color:white}
-.brand {display:flex;align-items:center;gap:7px;font:700 15px "Segoe UI",sans-serif;letter-spacing:.01em}
+.brand {display:flex;align-items:center;gap:7px;font:700 16px "Segoe UI",sans-serif;letter-spacing:.01em}
 .brand svg {width:31px;fill:none;stroke:var(--cyan);stroke-width:2}
 .dispatch-links {display:grid;gap:6px;margin-top:48px}
-.dispatch-links .rail-link {display:flex;flex-direction:row;justify-content:flex-start;align-items:center;text-align:left;gap:10px;padding:11px;margin:0;border-radius:8px;color:#d6e5e9;font-size:14px;font-weight:550}
+.dispatch-links .rail-link {display:flex;flex-direction:row;justify-content:flex-start;align-items:center;text-align:left;gap:10px;padding:11px;margin:0;border-radius:8px;color:#d6e5e9;font-size:16px;font-weight:600}
 .dispatch-links .rail-link.active,.dispatch-links .rail-link:hover {background:#244657;color:white}
 .dispatch-links .rail-link.active i {color:var(--cyan)}
 .dispatch-links i {width:19px;text-align:center;font:22px/1 "Segoe UI Symbol",sans-serif}
 .dispatch-links [hidden],.role-supplier #pilot {display:none}
 .desk-header {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px clamp(15px,3vw,48px);border-bottom:1px solid #cfd9d9;color:#435965}
-.desk-header span,.waybill-kicker,.atlas-map-head span,.flight-readout output {font:600 12px/1.45 Consolas,monospace}
-#pilot {padding:clamp(16px,3vw,48px);color:var(--ink)}
-.atlas-title h1 {font:600 clamp(27px,3.6vw,62px)/1.07 "Segoe UI",sans-serif;letter-spacing:-.055em;margin:0 0 24px}
+.desk-header {font-size:16px}.desk-header span {font-size:14px}
+#pilot {padding:clamp(16px,2.4vw,36px);color:var(--ink)}
+.atlas-title h1 {font:650 clamp(30px,3.5vw,56px)/1.1 "Segoe UI",sans-serif;letter-spacing:-.035em;margin:0 0 24px}
 .atlas-title h1 span {color:#137598}
-.atlas-layout {display:grid;grid-template-columns:minmax(0,1.95fr) minmax(260px,1fr);gap:14px}
-.atlas-map,.waybill {min-width:0;border-radius:16px;overflow:hidden}
-.atlas-map {display:flex;flex-direction:column;background:#142f38;color:#f2f8f6}
+.atlas-layout {display:grid;grid-template-columns:minmax(288px, .92fr) minmax(0, 2fr);grid-template-areas:"waybill map" "waybill playback";gap:12px}
+.atlas-map,.waybill,.playback {min-width:0;border:1px solid #cfdbda;border-radius:14px;background:white}
+.atlas-map {grid-area:map;display:flex;flex-direction:column;overflow:hidden}
 .atlas-map-head,.flight-readout,.waybill-kicker,.ticket-result {display:flex;justify-content:space-between;align-items:center;gap:8px}
-.atlas-map-head {padding:16px 20px;border-bottom:1px solid #41595b}
-.atlas-map-head b {font-size:19px}.atlas-map-head span {color:#b4cbd0}
-.terrain {position:relative;min-height:310px;flex:1;background:radial-gradient(ellipse at 75% 65%,#29474b,#182f35 72%);isolation:isolate}
+.atlas-map-head {padding:16px 20px;border-bottom:1px solid #dce5e4}
+.atlas-map-head h2 {margin:0;font-size:23px;line-height:1.2}.atlas-map-head a {font-size:16px;font-weight:650;color:#135b7a;text-underline-offset:3px}
+.terrain {position:relative;min-height:clamp(305px,26vw,440px);flex:1;background:radial-gradient(ellipse at 70% 31%,#f3f5ef,#e7eeeb 76%);isolation:isolate}
 .flight-lines {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .flight-guide,.flight-trace {fill:none;vector-effect:non-scaling-stroke;stroke-linecap:round}
-.flight-guide {stroke:#b8edf6;stroke-width:2;stroke-dasharray:4 6}
-.flight-trace {stroke:var(--lime);stroke-width:3;stroke-dasharray:1 1}
+.flight-guide {stroke:#547a8e;stroke-width:2.5;stroke-dasharray:5 6}
+.flight-trace {stroke:#007ca9;stroke-width:4;stroke-dasharray:1 1}
 .base-pin,.pvz-pin,.aircraft {position:absolute;transform:translate(-50%,-50%)}
 .base-pin {left:18%;top:56%;text-align:center}
-.base-pin i,.pvz-pin {display:grid;place-items:center;width:34px;height:32px;border-radius:7px;font:700 14px Consolas,monospace}
+.base-pin i,.pvz-pin {display:grid;place-items:center;width:44px;height:42px;border-radius:8px;font-size:17px;font-weight:750;font-variant-numeric:tabular-nums}
 .base-pin i {background:var(--cyan);color:#102938}
-.base-pin b {position:absolute;top:110%;left:50%;transform:translateX(-50%);color:white}
-.pvz-pin {padding:0;background:#203a44;color:white;border:1px solid #9eafb2}
-.pvz-pin[aria-pressed=true] {background:var(--lime);color:#142b29;border-color:#eafbb5}
+.base-pin b {position:absolute;top:110%;left:50%;transform:translateX(-50%);color:#163c50;font-size:18px;text-shadow:0 0 6px white}
+.pvz-pin {padding:0;background:white;color:#163c50;border:1px solid #aac0c7}
+.pvz-pin[aria-pressed=true] {background:#005e8a;color:white;border-color:white;box-shadow:0 0 0 2px #005e8a}
 .river-name,.map-town {position:absolute;pointer-events:none}
-.river-name {left:48%;top:69%;font:italic 19px Georgia,serif;transform:rotate(-67deg);color:#b6dde5}
-.map-town {right:5%;top:13%;font-size:14px;font-weight:650;color:#dce7df}
-.aircraft {z-index:2;pointer-events:none;width:26px;color:white;filter:drop-shadow(0 1px 3px #001b24)}
+.river-name {left:48%;top:69%;font:italic 22px Georgia,serif;transform:rotate(-67deg);color:#2c6076}
+.map-town {right:5%;top:13%;font-size:18px;font-weight:700;color:#163c50;text-shadow:0 0 6px white}
+.aircraft {z-index:2;pointer-events:none;width:26px;color:#073d59;filter:drop-shadow(0 1px 2px white)}
 .aircraft svg {width:100%;display:block}.aircraft.flying circle {stroke-dasharray:9 2;animation:rotor .33s linear infinite}
 @keyframes rotor {to {stroke-dashoffset:22}}
-.playback {display:grid;grid-template-columns:1fr auto;gap:7px 18px;align-items:center;padding:16px 20px;border-top:1px solid #41595b}
-.flight-readout output {color:#c5dce0;font-variant-numeric:tabular-nums}
-#elapsed {width:100%;height:4px;appearance:none;border:0;background:#435b64}
-#elapsed::-webkit-progress-bar {background:#435b64}#elapsed::-webkit-progress-value {background:var(--lime)}
-#play {grid-column:2;grid-row:1/3;background:var(--lime);border:0;border-radius:7px;color:#1b332e;font-weight:700;padding:10px 14px}
-.waybill {background:white;border:1px solid #cfdbda;padding:clamp(17px,2vw,32px)}
-.waybill-kicker {margin:0 0 20px;text-transform:uppercase;color:#496271}.waybill-kicker b {padding:5px 8px;background:#e4f3f8;border-radius:5px;color:#175776}
-.waybill h2 {font:600 clamp(24px,2.1vw,38px)/1.12 "Segoe UI",sans-serif;letter-spacing:-.035em;margin:0 0 22px}
-.route-options {display:flex;gap:4px;padding:4px;border-radius:8px;background:#edf2f2}
-.route-options button {flex:auto;background:transparent;color:#354d59;border:0;padding:8px;border-radius:5px}
+.playback {grid-area:playback;display:grid;gap:11px;align-items:center;padding:14px 20px}
+.flight-readout {font-size:18px;line-height:1.25}.flight-readout #flight-clock {color:#305567;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+#elapsed {width:100%;height:5px;appearance:none;border:0;background:#dce9ec}
+#elapsed::-webkit-progress-bar {background:#dce9ec}#elapsed::-webkit-progress-value {background:#007ca9}
+.waybill {grid-area:waybill;padding:clamp(18px,2vw,30px)}
+.waybill-kicker {margin:0 0 16px;color:#3a5463;font-size:16px;font-weight:650}.waybill-kicker b {padding:5px 8px;background:#e4f3f8;border-radius:5px;color:#175776}
+.waybill h2 {font:650 clamp(29px,2.5vw,41px)/1.12 "Segoe UI",sans-serif;letter-spacing:-.025em;margin:0 0 20px}
+.route-options {display:flex;gap:4px;padding:4px;margin:10px 20px;align-self:flex-start;border-radius:8px;background:#edf2f2}
+.route-options button {flex:auto;background:transparent;color:#354d59;border:0;padding:8px 14px;min-height:42px;border-radius:6px;font-size:16px;font-weight:650}
 .route-options button[aria-pressed=true] {background:#214757;color:white}
-.destination,.ticket-note {color:#526773;line-height:1.45}.destination {margin:9px 0;font-size:14px}
-.ticket-times {display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:18px 0;margin:0}
-.ticket-times dt {font-size:14px;color:#526773}.ticket-times dd {margin:0;font:600 clamp(25px,2.4vw,40px)/1.2 "Segoe UI",sans-serif;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
-.ticket-result {flex-wrap:wrap;border-block:1px solid #dce3e3;padding:12px 0}.ticket-result strong {color:#13614a}.ticket-result .late {color:#a83c1a}
-.ticket-note {font-size:12px;margin:13px 0 0}
+.destination,.ticket-note {color:#526773;line-height:1.45}.destination {margin:13px 0;font-size:16px}
+.ticket-result {display:block;background:#e8f4ed;border-radius:10px;margin-top:16px;padding:12px 14px;color:#174e3c}
+.ticket-result strong {display:block;font-size:clamp(22px,2.1vw,32px);line-height:1.18}
+.ticket-result p {font-size:17px;margin:6px 0 0}
+.ticket-result.late {background:#fcece6;color:#883619}
+.ticket-note {font-size:14px;margin:18px 0 0}
 .atlas-app .work {min-height:420px}.atlas-app #panel {overflow:visible}.atlas-app .controls,.atlas-app #panel nav {flex-wrap:wrap}
-@media(max-width:1100px) {.atlas-app .app {grid-template-columns:155px minmax(0,1fr)}.dispatch-rail {padding-inline:8px}.dispatch-links .rail-link {font-size:13px;gap:6px}.atlas-layout {grid-template-columns:minmax(0,1.6fr) minmax(245px,1fr)}}
-@media(max-width:850px) {.atlas-layout,.atlas-app .work,.atlas-app.role-supplier .work {grid-template-columns:minmax(0,1fr)}.atlas-app .kpi-strip {display:flex;flex-wrap:wrap}.atlas-app .kpi {flex:1 1 130px}.atlas-app.role-supplier .kpi-strip {display:none}}
-@media(max-width:650px) {.atlas-app .app {display:block}.dispatch-rail {height:auto;position:static;padding:12px}.dispatch-links {display:flex;flex-wrap:wrap;gap:3px;margin-top:8px}.dispatch-links .rail-link {padding:6px}.dispatch-links i {display:none}.desk-header {padding-block:9px}.desk-header span {font-size:10px}.atlas-map-head,.playback {padding:12px}.terrain {min-height:290px}.atlas-title h1 {margin-bottom:16px}}
+@media(max-width:1100px) {.atlas-app .app {grid-template-columns:155px minmax(0,1fr)}.dispatch-rail {padding-inline:8px}.dispatch-links .rail-link {font-size:14px;gap:6px}}
+@media(max-width:900px) {.atlas-layout {grid-template-columns:minmax(0,1fr);grid-template-areas:"map" "playback" "waybill"}.atlas-app .work,.atlas-app.role-supplier .work {grid-template-columns:minmax(0,1fr)}.atlas-app .kpi-strip {display:flex;flex-wrap:wrap}.atlas-app .kpi {flex:1 1 130px}.atlas-app.role-supplier .kpi-strip {display:none}}
+@media(max-width:650px) {.atlas-app .app {display:block}.dispatch-rail {height:auto;position:static;padding:12px}.dispatch-links {display:flex;flex-wrap:wrap;gap:3px;margin-top:8px}.dispatch-links .rail-link {padding:6px}.dispatch-links i {display:none}.desk-header {padding-block:9px}.desk-header span {font-size:13px}.atlas-map-head,.playback {padding:12px}.route-options {margin:8px 12px}.terrain {min-height:270px}.atlas-title h1 {margin-bottom:16px}}
 @media(prefers-reduced-motion:reduce) {.aircraft.flying circle {animation:none}}
 #operations {margin:0 clamp(16px,2.8vw,46px) 28px;border-top:1px solid #b7cbd0;min-width:0;}
-#operations > summary {padding:14px 0;width:fit-content;}
+#operations > summary {padding:14px 0;width:fit-content;font-size:16px;}
 #operations .controls {padding:8px 0;flex-wrap:wrap;}
 .role-supplier #operations {border:0;margin-top:20px;}
 .role-supplier #operations > summary {display:none;}
@@ -76,14 +76,15 @@ body.atlas-app {overflow:auto;color:var(--ink);background:var(--bg)}
 .atlas-app .work {padding-inline:0;}
 .atlas-app td,.atlas-app th {overflow-wrap:anywhere;}
 @media(max-width:450px) {
-  .demo-header {column-gap:10px;}.demo-header #pageTitle {font-size:13px;}
   .atlas-app .controls label {max-width:100%;}
   .atlas-app .controls select {max-width:100%;}
   .atlas-app .stepper {gap:4px;}
 }
 
-.legs {list-style:none;display:flex;margin:15px 0 0;padding:0;gap:3px}
-.legs li {flex:1;border-top:3px solid #cddbdd;padding-top:6px;font-size:13px}
-.legs time {display:block;color:#526773;font:12px/1.5 Consolas,monospace}
-.legs .reached {border-color:#247795}
+.map-key {position:absolute;z-index:1;top:14px;left:14px;padding:6px 9px;border-radius:6px;background:#fff;color:#284a5a;font-size:14px;font-weight:650}
+.legs {list-style:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:0;padding:0}
+.legs li {display:flex;flex-direction:column;gap:3px;border-top:2px solid #d8e4e6;padding:6px 0 0;font-size:16px;line-height:1.25}
+.legs li.reached {border-top-color:#007ca9}
+.legs time {order:-1;color:#193e51;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+@media(max-width:480px) {.legs {grid-template-columns:repeat(2,minmax(0,1fr))}.map-town {font-size:16px}}
 .aircraft.parked {transform:translate(-50%,-120%)}
