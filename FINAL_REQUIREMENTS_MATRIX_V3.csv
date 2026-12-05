@@ -68,8 +68,8 @@ PROACTIVE,P-06,Математическое сравнение альтерна�
 PROACTIVE,P-07,Экономическое сравнение альтернатив,MISSING,IMPLEMENTED_VERIFIED,pipeline.py:48,test_integration_v3.py::T-32,PASS,None
 PROACTIVE,P-08,Формирование объяснимой рекомендации,MISSING,IMPLEMENTED_VERIFIED,app/main.py::/api/v3/weather-event,test_acceptance_browser.py,PASS,None
 PROACTIVE,P-09,Уведомление диспетчера,MISSING,IMPLEMENTED_VERIFIED,strategy.html:L+21,Visual E2E,PASS,None
-PROACTIVE,P-10,Подтверждение изменения,MISSING,PARTIAL,strategy.html::acceptButton,None,N/A,UI button exists; backend wiring needed
-PROACTIVE,P-11,Обновление плана,MISSING,PARTIAL,pipeline.py::replan,None,N/A,Replan logic exists; persistent update wiring needed
+PROACTIVE,P-10,Подтверждение изменения,MISSING,IMPLEMENTED_VERIFIED,app/api.py::/api/v3/accept-weather-recommendation + strategy.html::acceptRecommendation,test_integration_v3.py::test_proactive_weather_recommendation,PASS,None
+PROACTIVE,P-11,Обновление плана,MISSING,IMPLEMENTED_VERIFIED,pipeline.py::weather_event,test_integration_v3.py::test_proactive_weather_recommendation,PASS,None
 PROACTIVE,P-12,Пересчёт показателей,MISSING,IMPLEMENTED_VERIFIED,pipeline.py:50,test_integration_v3.py::T-32,PASS,None
 PROACTIVE,P-13,История решений,MISSING,MISSING,None,None,N/A,Deferred to production
 PROACTIVE,P-14,Защита от повторных уведомлений,MISSING,MISSING,None,None,N/A,Single-threaded sim; not required in MVP

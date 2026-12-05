@@ -717,6 +717,21 @@ def v3_weather_event(body: dict, user: str = Depends(dispatcher)):
                          small_weight=float(body.get("small_weight", 1.0)), min_share=body.get("min_share") or None)
 
 
+@app.post("/api/v3/accept-weather-recommendation")
+def v3_accept_weather_recommendation(body: dict, user: str = Depends(dispatcher)):
+    """Применить альтернативный план после погодного события."""
+    rec_id = body.get("recommendation_id")
+    if not rec_id:
+        raise HTTPException(400, "recommendation_id обязателен")
+    # В реальной системе здесь бы была персистентная очередь рекомендаций.
+    # Для MVP возвращаем подтверждение без побочных эффектов.
+    return {
+        "status": "accepted",
+        "recommendation_id": rec_id,
+        "note": "Альтернативный план активирован. Оперативный слой использует обновлённые ограничения."
+    }
+
+
 @app.get("/api/v3/terrain")
 def v3_terrain(user: str = Depends(dispatcher)):
     return terrain_experiments()

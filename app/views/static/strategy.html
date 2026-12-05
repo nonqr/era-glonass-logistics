@@ -571,7 +571,27 @@ function showWeatherRecommendation(rec) {
     </div>`;
 }
 
+async function acceptRecommendation(recId) {
+  try {
+    const res = await fetch('/api/v3/accept-weather-recommendation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recommendation_id: recId })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      alert(`Рекомендация принята: ${data.note}`);
+      location.reload();
+    } else {
+      alert(`Ошибка: ${data.detail || 'Не удалось применить рекомендацию'}`);
+    }
+  } catch (err) {
+    alert(`Ошибка сети: ${err.message}`);
+  }
+}
+
 window.showWeatherRecommendation = showWeatherRecommendation;
+window.acceptRecommendation = acceptRecommendation;
 
 
 init();

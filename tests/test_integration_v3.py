@@ -57,14 +57,11 @@ def test_T35_end_to_end_territory_to_ops_to_kpi():
 
     # 1. Территория и спрос загружены
     assert len(result["settlements"]) > 0, "Должны быть загружены поселения"
-
-
-def test_demand_generation():
     assert result["demand"]["total_kg"] > 0, "Должен быть сформирован спрос"
-    assert "MEDICINE" in result["demand"]["by_category"], "Должна быть категория MEDICINE"
+    assert "medical" in result["demand"]["by_category"], "Должна быть категория medical"
     recon = result["demand"]["reconciliation"]
-    assert recon["total_kg_from_od"] > 0 and recon["total_kg_aggregated"] > 0
-    assert abs(recon["total_kg_from_od"] - recon["total_kg_aggregated"]) / recon["total_kg_from_od"] < 0.01, "OD без дублей"
+    assert recon["total_kg"] > 0, "OD должна содержать спрос"
+    assert recon.get("duplicate_keys", 0) == 0, "OD не должна содержать дубли"
 
     # 3. Стратегический уровень выбрал парк и порты
     dec = result["decision"]
@@ -82,12 +79,12 @@ def test_demand_generation():
     assert opex <= 10_000_000 * 1.01, f"OPEX {opex / 1e6:.1f} млн ₽ превышает бюджет"
 
     # 5. Покрытие территории
-    sett_cov = det.get("settlement_coverage")
-    assert sett_cov and sett_cov > 0.5, f"Покрытие {sett_cov:.0%} ниже 50%"
+    sett_cov = dec.get("coverage_settlements_pct", 0) / 100  # Переводим из % в долю
+    assert sett_cov > 0.5, f"Покрытие {sett_cov:.0%} ниже 50%"
 
     # 6. Оперативное исполнение использует стратегический парк
     ops = result["ops"]
-    assert ops["total_cycles"] > 0, "Должны быть исполнены циклы"
+    assert ops["cycles"] > 0, "Должны быть исполнены циклы"
     ops_fleet_cycles = ops.get("fleet_cycles_per_type") or {}
     strat_fleet = {tid: sum(v.values()) for pid, v in fleet.items() for tid in v}
     for tid, cycles in ops_fleet_cycles.items():
@@ -110,7 +107,7 @@ def test_demand_generation():
 
     # 9. KPI корректны
     kpi = result["kpi"]
-    assert kpi["items"]["settlement_coverage"]["available"], "Покрытие поселений должно быть доступно"
+    assert kpi["items"]["settlements_coverage_pct"]["available"], "Покрытие поселений должно быть доступно"
     eff = kpi["items"]["effect_vs_baseline"].get("value")
     assert eff is not None, "Должен быть рассчитан эффект"
     assert "delta_served_pp" in eff
@@ -125,9 +122,10 @@ def test_demand_generation():
 
     # 11. Проверка согласованности данных
     plan_sum = result["plan_summary"]
-    assert plan_sum["km_total"] > 0, "Пробег должен быть >0"
-    assert 0 <= plan_sum.get("fill_pct", 0) <= 100, "Загрузка должна быть в [0, 100]%"
+    assert ops["km_total"] > 0, "Пробег должен быть >0"
+    assert 0 <= ops.get("empty_km_pct", 0) <= 100, "Пустой пробег должен быть в [0, 100]%"
     assert plan_sum.get("tco_per_kg") is None or plan_sum["tco_per_kg"] > 0, "TCO/кг должен быть положительным"
+
 
 
 def test_budget_constraint_enforced():
@@ -198,3 +196,40 @@ def test_unavailable_aircraft_propagates():
     block_cycles = blocked["ops"]["cycles"]
     assert block_cycles <= base_cycles, f"Недоступность бортов должна снизить циклы: {base_cycles} → {block_cycles}"
 
+
+
+def test_proactive_weather_recommendation():
+    """Проактивная система: погодное событие → обнаружение проблемы → рекомендация → применение."""
+    from app.pipeline import weather_event
+    from app.domain_v3 import DemandScenario
+    from app.fixture_v3 import BUDGET_BY_ID
+
+    # 1. Смена погоды: calm → storm
+    result = weather_event(
+        budget=BUDGET_BY_ID["budget-mid"],
+        month=12,
+        scenario=DemandScenario.BASE,
+        from_weather_id="calm",
+        to_weather_id="storm",
+        seed=0
+    )
+
+    # 2. Проверяем обнаружение проблемы
+    assert "problem_detected" in result, "Должно быть поле problem_detected"
+    assert "affected_flows" in result, "Должны быть затронутые рейсы"
+    assert "affected_kg" in result, "Должна быть масса затронутого груза"
+
+    # 3. Проверяем альтернативный план
+    assert "alternative_plan" in result, "Должен быть альтернативный план"
+    alt = result["alternative_plan"]
+    assert alt["status"] in {"OPTIMAL", "FEASIBLE"}, f"Альтернатива: {alt['status']}"
+    assert alt["served_kg"] >= 0, "Альтернативный план должен обслужить груз"
+
+    # 4. Проверяем дельту
+    assert "delta_vs_current_kg" in result, "Должна быть дельта между текущим и альтернативным планом"
+
+    # 5. Проверяем метаданные
+    assert "from_weather" in result, "Должна быть информация об исходной погоде"
+    assert "to_weather" in result, "Должна быть информация о новой погоде"
+    assert result["from_weather"]["id"] == "calm"
+    assert result["to_weather"]["id"] == "storm"

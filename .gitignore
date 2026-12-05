@@ -12,3 +12,6 @@ build/
 
 /data/demo.db*
 /.claude/
+
+# Weather data cache (regenerated on demand)
+data/open_data/cache/
