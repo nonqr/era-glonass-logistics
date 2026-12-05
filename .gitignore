@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+.vscode/settings.json
+__pycache__/
+.venv/
+node_modules/
+dist/
+build/
+*.log
