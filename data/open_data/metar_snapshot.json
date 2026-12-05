@@ -1,0 +1,53 @@
+[
+ {
+  "station": "UUDD",
+  "station_name": "Moscow/Domodedovo Arpt, MO, RU",
+  "lat": 55.409,
+  "lng": 37.906,
+  "obs_time_utc": "2026-12-04T21:00:00.000Z",
+  "received_at_utc": "2026-12-04T21:06:06.719Z",
+  "raw": "METAR UUDD 042100Z 09003MPS 3400 BR OVC008 M05/M07 Q1026 R13R/550230 NOSIG",
+  "wind_dir_deg": 90,
+  "wind_speed_ms": 6,
+  "visibility_m": 3395,
+  "clouds_base_m": 800,
+  "wxString": "BR",
+  "quality": "good",
+  "gaps": null,
+  "source": "aviationweather.gov (открытые данные), снимок зафиксирован локально"
+ },
+ {
+  "station": "UUWW",
+  "station_name": "Moscow/Vnukovo Arpt, MO, RU",
+  "lat": 55.592,
+  "lng": 37.261,
+  "obs_time_utc": "2026-12-04T21:00:00.000Z",
+  "received_at_utc": "2026-12-04T21:06:07.939Z",
+  "raw": "METAR UUWW 042100Z 09003MPS 2800 -SN BR OVC007 M05/M07 Q1026 R01/450535 NOSIG",
+  "wind_dir_deg": 90,
+  "wind_speed_ms": 6,
+  "visibility_m": 2800,
+  "clouds_base_m": 700,
+  "wxString": "-SN BR",
+  "quality": "good",
+  "gaps": null,
+  "source": "aviationweather.gov (открытые данные), снимок зафиксирован локально"
+ },
+ {
+  "station": "UUEE",
+  "station_name": "Moscow/Sheremetyevo Intl, MO, RU",
+  "lat": 55.973,
+  "lng": 37.415,
+  "obs_time_utc": "2026-12-04T21:00:00.000Z",
+  "received_at_utc": "2026-12-04T21:06:07.903Z",
+  "raw": "METAR UUEE 042100Z 06004MPS 4600 -SN BR OVC006 M06/M07 Q1026 R06R/490330 R06C/490330 NOSIG",
+  "wind_dir_deg": 60,
+  "wind_speed_ms": 8,
+  "visibility_m": 4602,
+  "clouds_base_m": 600,
+  "wxString": "-SN BR",
+  "quality": "good",
+  "gaps": null,
+  "source": "aviationweather.gov (открытые данные), снимок зафиксирован локально"
+ }
+]
