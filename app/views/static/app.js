@@ -1,4 +1,4 @@
-/* BAS AeroLogistics MVP — frontend logic.
+/* ЭРА-ГЛОНАСС.
    Итоговые сроки и цифры приходят из API (вычисляются планировщиком), не прошиты в UI. */
 "use strict";
 

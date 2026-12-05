@@ -57,7 +57,7 @@ async def _lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="BAS AeroLogistics MVP", version="0.3.0", lifespan=_lifespan)
+app = FastAPI(title="ЭРА-ГЛОНАСС", version="0.3.0", lifespan=_lifespan)
 state = DemoState()
 
 STATIC_DIR = Path(__file__).parent / "views" / "static"
