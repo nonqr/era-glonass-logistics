@@ -252,6 +252,10 @@ button.btn{width:100%;margin-top:6px;padding:8px 16px}
       </table>
     </div>
   </div>
+
+  <aside id="notifications" aria-live="polite" aria-label="Проактивные рекомендации" style="margin-top:2rem;">
+    <div id="notificationList"></div>
+  </aside>
 </main>
 </div>
 </div></div>
@@ -552,6 +556,23 @@ async function calcReliability() {
       <div style="color:var(--text-2);font-size:.75rem;margin-top:4px">${res.components[0]?.note || ''}</div>
     </div>`;
 }
+
+function showWeatherRecommendation(rec) {
+  const el = document.getElementById('notificationList');
+  if (!el) return;
+  const badge = rec.severity === 'high' ? 'КРИТИЧ.' : rec.severity === 'medium' ? 'ВНИМАНИЕ' : 'ИНФО';
+  const col = rec.severity === 'high' ? '#c3283a' : rec.severity === 'medium' ? '#a96300' : '#148851';
+  el.innerHTML += `
+    <div class="notification" style="background:var(--surface-2);border-left:3px solid ${col};padding:12px;margin-bottom:12px;border-radius:6px;">
+      <div style="font-weight:700;font-size:.85rem;color:${col}">${badge} · ${rec.title || 'Изменение условий'}</div>
+      <div style="color:var(--text-2);font-size:.8rem;margin-top:4px">${rec.message || ''}</div>
+      <div style="font-size:.7rem;color:var(--text-3);margin-top:6px">Затронуто рейсов: ${rec.affected_flights || 0} · ${rec.timestamp || ''}</div>
+      ${rec.action ? `<button class="btn-acc" style="margin-top:8px;font-size:.75rem;padding:6px 12px;" onclick="acceptRecommendation('${rec.id}')">${rec.action}</button>` : ''}
+    </div>`;
+}
+
+window.showWeatherRecommendation = showWeatherRecommendation;
+
 
 init();
 </script>
