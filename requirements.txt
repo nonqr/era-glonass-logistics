@@ -4,5 +4,7 @@ pytest
 httpx
 websockets
 requests
-numpy
+numpy>=1.26,<3
 scipy
+catboost==1.2.10
+pandas>=2.2,<3

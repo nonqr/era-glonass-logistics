@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ArcticRisk · Октёмцы — Покровск</title>
+  <link rel="stylesheet" href="/static/arcticrisk.css">
+  <script src="/static/arcticrisk.js" defer></script>
+</head>
+<body>
+  <header class="bar"><strong>ArcticRisk</strong><a href="/arcticrisk/routes">Оценить свой маршрут</a></header>
+  <main>
+    <section class="route" aria-labelledby="route-name">
+      <div>
+        <h1 id="route-name">Октёмцы — Покровск</h1>
+        <p>Сравните риск просрочки для трёх способов доставки по архивному прогнозу погоды.</p>
+      </div>
+      <dl class="route-details">
+        <div><dt>Между центрами</dt><dd id="geodesic">—</dd></div>
+        <div><dt>Полёт в сценарии</dt><dd id="flight-distance">—</dd></div>
+        <div><dt>По дорожной сети</dt><dd id="road-distance">—</dd></div>
+      </dl>
+    </section>
+
+    <section class="inputs" aria-label="Условия доставки">
+      <form id="scenario" class="form">
+        <label for="episode">Погодный эпизод
+          <select id="episode" required disabled></select>
+        </label>
+        <label for="deadline">До дедлайна от решения, мин
+          <input id="deadline" type="number" min="30" max="180" step="any" required disabled>
+        </label>
+        <button id="calculate" type="submit" disabled>Сравнить варианты</button>
+      </form>
+      <p id="status" role="status" aria-live="polite">Загрузка моделей и сценариев…</p>
+      <dl class="weather" id="weather" hidden>
+        <div><dt>Температура</dt><dd id="temperature"></dd></div>
+        <div><dt>Порывы</dt><dd id="gust"></dd></div>
+        <div><dt>Ветер по маршруту</dt><dd id="headwind"></dd></div>
+        <div><dt>Масса груза</dt><dd id="payload"></dd></div>
+      </dl>
+      <p class="forecast-source" id="forecast-source"></p>
+    </section>
+
+    <section aria-labelledby="comparison-title">
+      <h2 id="comparison-title">Прогноз CatBoost</h2>
+      <div id="comparison" class="comparison"></div>
+      <p class="note">Просрочка включает отмену. Время считается от готовности груза для завершённой доставки. Энергия указана для выполненного полёта. Оценки относятся к синтетическим заявкам и условному VTOL-профилю.</p>
+    </section>
+  </main>
+
+  <template id="option-template">
+    <article class="option">
+      <h3></h3>
+      <span class="option-description"></span>
+      <div class="risk-label">Риск просрочки</div>
+      <strong class="risk-value"></strong>
+      <meter min="0" max="1" aria-label="Модельный риск просрочки"></meter>
+      <dl class="estimates">
+        <div><dt>Длительность</dt><dd class="duration"></dd></div>
+        <div><dt>Энергия полёта</dt><dd class="energy"></dd></div>
+      </dl>
+    </article>
+  </template>
+</body>
+</html>

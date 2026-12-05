@@ -1,0 +1,435 @@
+{
+  "schema_version": 1,
+  "forecast_model": "ecmwf_ifs",
+  "target": "era5_threshold_exceeded",
+  "thresholds": {
+    "wind_gusts_10m": 14.0,
+    "temperature_2m": -30.0,
+    "precipitation": 2.0
+  },
+  "features": [
+    "gust_max_ms",
+    "temperature_min_c",
+    "precipitation_max_mm",
+    "gust_mean_ms",
+    "temperature_mean_c",
+    "precipitation_mean_mm",
+    "distance_km",
+    "duration_h",
+    "point_count",
+    "latitude_mean",
+    "lead_h",
+    "season_sin",
+    "season_cos"
+  ],
+  "model_sha256": "0651e1090d2794bb42389b5a524a22f64911cfa20e0ce7ba7c8319c84050c3f7",
+  "training_data_sha256": "62775cf2d206da9686321fba85a2c65047c3961799bcd313e3b22473102ee0a3",
+  "source_manifest_sha256": "c222a03478b467656c1832adec61af3e7bc7a3587e37832cd28effe7ee79beea",
+  "versions": {
+    "catboost": "1.2.10",
+    "pandas": "2.3.3",
+    "numpy": "2.5.5",
+    "scikit-learn": "1.9.1"
+  },
+  "availability_lag_h": 8,
+  "calibration": {
+    "slope": 0.9917550399293323,
+    "intercept": -0.0842223826951414
+  },
+  "feature_ranges": {
+    "distance_km": [
+      25.547221362344814,
+      337.6139885258797
+    ],
+    "duration_h": [
+      0.12773610681172407,
+      5.626899808764661
+    ],
+    "latitude_mean": [
+      61.577506666666665,
+      78.589223
+    ],
+    "lead_h": [
+      8.0,
+      36.0
+    ],
+    "point_count": [
+      3.0,
+      10.0
+    ]
+  },
+  "metrics": {
+    "train": {
+      "rows": 3168,
+      "events": 611,
+      "runs": 36,
+      "routes": [
+        "alta_hammerfest",
+        "keflavik_akureyri",
+        "longyearbyen_ny_alesund",
+        "murmansk_teriberka",
+        "nome_koyuk",
+        "oktemtsy_pokrovsk",
+        "pevek_bilibino",
+        "provideniya_lavrentiya",
+        "tiksi_ust_olenek",
+        "tromso_bardufoss",
+        "utqiagvik_atqasuk"
+      ],
+      "regions": [
+        "alaska",
+        "chukotka",
+        "iceland",
+        "kola",
+        "nordic",
+        "svalbard",
+        "yakutia"
+      ],
+      "scores": {
+        "catboost": {
+          "roc_auc": 0.9931710839024097,
+          "pr_auc_average_precision": 0.9764312111365472,
+          "precision": 0.9382716049382716,
+          "recall": 0.8707037643207856,
+          "f1": 0.9032258064516129,
+          "brier_score": 0.025470261874951033,
+          "log_loss": 0.092972839837627
+        },
+        "catboost_calibrated": {
+          "roc_auc": 0.9931710839024097,
+          "pr_auc_average_precision": 0.9764312111365472,
+          "precision": 0.9410714285714286,
+          "recall": 0.8625204582651391,
+          "f1": 0.9000853970964987,
+          "brier_score": 0.025717508276403938,
+          "log_loss": 0.09357565574856198
+        },
+        "ifs_threshold": {
+          "roc_auc": 0.8822596037833309,
+          "pr_auc_average_precision": 0.6418825622594296,
+          "precision": 0.7276595744680852,
+          "recall": 0.839607201309329,
+          "f1": 0.7796352583586627,
+          "brier_score": 0.09154040404040405,
+          "log_loss": 3.2994505943320624
+        },
+        "ifs_threshold_frequency": {
+          "roc_auc": 0.8822596037833309,
+          "pr_auc_average_precision": 0.6418825622594296,
+          "precision": 0.7276595744680852,
+          "recall": 0.839607201309329,
+          "f1": 0.7796352583586627,
+          "brier_score": 0.07380408097003065,
+          "log_loss": 0.26036024209337455
+        },
+        "train_prevalence": {
+          "roc_auc": 0.5,
+          "pr_auc_average_precision": 0.19286616161616163,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "brier_score": 0.15566880531961022,
+          "log_loss": 0.49035234104245756
+        }
+      }
+    },
+    "validation": {
+      "rows": 792,
+      "events": 251,
+      "runs": 9,
+      "routes": [
+        "alta_hammerfest",
+        "keflavik_akureyri",
+        "longyearbyen_ny_alesund",
+        "murmansk_teriberka",
+        "nome_koyuk",
+        "oktemtsy_pokrovsk",
+        "pevek_bilibino",
+        "provideniya_lavrentiya",
+        "tiksi_ust_olenek",
+        "tromso_bardufoss",
+        "utqiagvik_atqasuk"
+      ],
+      "regions": [
+        "alaska",
+        "chukotka",
+        "iceland",
+        "kola",
+        "nordic",
+        "svalbard",
+        "yakutia"
+      ],
+      "scores": {
+        "catboost": {
+          "roc_auc": 0.9653438003991428,
+          "pr_auc_average_precision": 0.9403359819622609,
+          "precision": 0.8623481781376519,
+          "recall": 0.848605577689243,
+          "f1": 0.8554216867469879,
+          "brier_score": 0.06662232465265372,
+          "log_loss": 0.22011360361738203
+        },
+        "catboost_calibrated": {
+          "roc_auc": 0.9653438003991428,
+          "pr_auc_average_precision": 0.9403359819622609,
+          "precision": 0.8677685950413223,
+          "recall": 0.8366533864541833,
+          "f1": 0.8519269776876268,
+          "brier_score": 0.0662986983032296,
+          "log_loss": 0.2201101750599642
+        },
+        "ifs_threshold": {
+          "roc_auc": 0.8717661700701814,
+          "pr_auc_average_precision": 0.7150475133542863,
+          "precision": 0.7838827838827839,
+          "recall": 0.852589641434263,
+          "f1": 0.816793893129771,
+          "brier_score": 0.12121212121212122,
+          "log_loss": 4.368927683529352
+        },
+        "ifs_threshold_frequency": {
+          "roc_auc": 0.8717661700701814,
+          "pr_auc_average_precision": 0.7150475133542863,
+          "precision": 0.7838827838827839,
+          "recall": 0.852589641434263,
+          "f1": 0.816793893129771,
+          "brier_score": 0.10352188278262968,
+          "log_loss": 0.35813278563000694
+        },
+        "train_prevalence": {
+          "roc_auc": 0.5,
+          "pr_auc_average_precision": 0.31691919191919193,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "brier_score": 0.23187057203984285,
+          "log_loss": 0.6679333875497173
+        }
+      }
+    },
+    "calibration": {
+      "rows": 792,
+      "events": 35,
+      "runs": 9,
+      "routes": [
+        "alta_hammerfest",
+        "keflavik_akureyri",
+        "longyearbyen_ny_alesund",
+        "murmansk_teriberka",
+        "nome_koyuk",
+        "oktemtsy_pokrovsk",
+        "pevek_bilibino",
+        "provideniya_lavrentiya",
+        "tiksi_ust_olenek",
+        "tromso_bardufoss",
+        "utqiagvik_atqasuk"
+      ],
+      "regions": [
+        "alaska",
+        "chukotka",
+        "iceland",
+        "kola",
+        "nordic",
+        "svalbard",
+        "yakutia"
+      ],
+      "scores": {
+        "catboost": {
+          "roc_auc": 0.9661445555765239,
+          "pr_auc_average_precision": 0.6416153136573451,
+          "precision": 0.7142857142857143,
+          "recall": 0.42857142857142855,
+          "f1": 0.5357142857142857,
+          "brier_score": 0.025359792935062166,
+          "log_loss": 0.08645764551839151
+        },
+        "catboost_calibrated": {
+          "roc_auc": 0.9661445555765239,
+          "pr_auc_average_precision": 0.6416153136573451,
+          "precision": 0.7142857142857143,
+          "recall": 0.42857142857142855,
+          "f1": 0.5357142857142857,
+          "brier_score": 0.02527393441948542,
+          "log_loss": 0.08640772652614187
+        },
+        "ifs_threshold": {
+          "roc_auc": 0.816437063596905,
+          "pr_auc_average_precision": 0.271031746031746,
+          "precision": 0.375,
+          "recall": 0.6857142857142857,
+          "f1": 0.48484848484848486,
+          "brier_score": 0.06439393939393939,
+          "log_loss": 2.320992831874968
+        },
+        "ifs_threshold_frequency": {
+          "roc_auc": 0.816437063596905,
+          "pr_auc_average_precision": 0.271031746031746,
+          "precision": 0.375,
+          "recall": 0.6857142857142857,
+          "f1": 0.48484848484848486,
+          "brier_score": 0.043228261265357844,
+          "log_loss": 0.1568633522944253
+        },
+        "train_prevalence": {
+          "roc_auc": 0.5,
+          "pr_auc_average_precision": 0.04419191919191919,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "brier_score": 0.06434302383047649,
+          "log_loss": 0.27752620133528355
+        }
+      }
+    },
+    "test_time": {
+      "rows": 1320,
+      "events": 213,
+      "runs": 15,
+      "routes": [
+        "alta_hammerfest",
+        "keflavik_akureyri",
+        "longyearbyen_ny_alesund",
+        "murmansk_teriberka",
+        "nome_koyuk",
+        "oktemtsy_pokrovsk",
+        "pevek_bilibino",
+        "provideniya_lavrentiya",
+        "tiksi_ust_olenek",
+        "tromso_bardufoss",
+        "utqiagvik_atqasuk"
+      ],
+      "regions": [
+        "alaska",
+        "chukotka",
+        "iceland",
+        "kola",
+        "nordic",
+        "svalbard",
+        "yakutia"
+      ],
+      "scores": {
+        "catboost": {
+          "roc_auc": 0.9670004368275295,
+          "pr_auc_average_precision": 0.8525619276411256,
+          "precision": 0.8051282051282052,
+          "recall": 0.7370892018779343,
+          "f1": 0.7696078431372549,
+          "brier_score": 0.05246365898750391,
+          "log_loss": 0.17222908166032386
+        },
+        "catboost_calibrated": {
+          "roc_auc": 0.9670004368275295,
+          "pr_auc_average_precision": 0.8525619276411256,
+          "precision": 0.8148148148148148,
+          "recall": 0.7230046948356808,
+          "f1": 0.7661691542288557,
+          "brier_score": 0.05252002450625691,
+          "log_loss": 0.17227609408084676
+        },
+        "ifs_threshold": {
+          "roc_auc": 0.8763820502054787,
+          "pr_auc_average_precision": 0.6097121691186077,
+          "precision": 0.710204081632653,
+          "recall": 0.8169014084507042,
+          "f1": 0.759825327510917,
+          "brier_score": 0.08333333333333333,
+          "log_loss": 3.0036377824264293
+        },
+        "ifs_threshold_frequency": {
+          "roc_auc": 0.8763820502054787,
+          "pr_auc_average_precision": 0.6097121691186077,
+          "precision": 0.710204081632653,
+          "recall": 0.8169014084507042,
+          "f1": 0.759825327510917,
+          "brier_score": 0.06674052939528678,
+          "log_loss": 0.23899592027831426
+        },
+        "train_prevalence": {
+          "roc_auc": 0.5,
+          "pr_auc_average_precision": 0.16136363636363638,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "brier_score": 0.1363178223204265,
+          "log_loss": 0.4452566961533367
+        }
+      },
+      "brier_difference_calibrated_vs_ifs_frequency": {
+        "difference": -0.014220504889029872,
+        "bootstrap_95pct_by_run": [
+          -0.025050835839448726,
+          -0.0034073876039240492
+        ]
+      }
+    },
+    "test_space_time": {
+      "rows": 480,
+      "events": 22,
+      "runs": 15,
+      "routes": [
+        "ilulissat_qaarsut",
+        "inuvik_tuktoyaktuk",
+        "kangerlussuaq_sisimiut",
+        "resolute_arctic_bay"
+      ],
+      "regions": [
+        "canadian_arctic",
+        "greenland"
+      ],
+      "scores": {
+        "catboost": {
+          "roc_auc": 0.9674473997618103,
+          "pr_auc_average_precision": 0.7170014222392765,
+          "precision": 0.75,
+          "recall": 0.5454545454545454,
+          "f1": 0.631578947368421,
+          "brier_score": 0.023830947001773763,
+          "log_loss": 0.08698031821552324
+        },
+        "catboost_calibrated": {
+          "roc_auc": 0.9674473997618103,
+          "pr_auc_average_precision": 0.7170014222392765,
+          "precision": 0.75,
+          "recall": 0.5454545454545454,
+          "f1": 0.631578947368421,
+          "brier_score": 0.023564807498909126,
+          "log_loss": 0.08614769147965161
+        },
+        "ifs_threshold": {
+          "roc_auc": 0.8645295752282652,
+          "pr_auc_average_precision": 0.36545352170352174,
+          "precision": 0.4594594594594595,
+          "recall": 0.7727272727272727,
+          "f1": 0.576271186440678,
+          "brier_score": 0.052083333333333336,
+          "log_loss": 1.8772736140165185
+        },
+        "ifs_threshold_frequency": {
+          "roc_auc": 0.8645295752282652,
+          "pr_auc_average_precision": 0.36545352170352174,
+          "precision": 0.4594594594594595,
+          "recall": 0.7727272727272727,
+          "f1": 0.576271186440678,
+          "brier_score": 0.03573770018102573,
+          "log_loss": 0.13609016680007927
+        },
+        "train_prevalence": {
+          "roc_auc": 0.5,
+          "pr_auc_average_precision": 0.04583333333333333,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "brier_score": 0.06535129148173655,
+          "log_loss": 0.27987587421527776
+        }
+      },
+      "brier_difference_calibrated_vs_ifs_frequency": {
+        "difference": -0.012172892682116602,
+        "bootstrap_95pct_by_run": [
+          -0.019719159638421455,
+          -0.005468044374052291
+        ]
+      }
+    }
+  }
+}

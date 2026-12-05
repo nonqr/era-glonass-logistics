@@ -10,13 +10,15 @@ import contextlib
 import json
 import os
 import secrets
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from app.availability import slot_availability
 from app.fixture import (
@@ -52,6 +54,18 @@ def dispatcher(user: str = Depends(principal)):
 
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    _app.state.arcticrisk = None
+    if data_dir := os.environ.get("BAS_ARCTICRISK_DATA"):
+        from app.arcticrisk_demo import ArcticRiskDemo
+
+        _app.state.arcticrisk = ArcticRiskDemo(Path(data_dir))
+
+    from app.route_inference import RouteWeatherModel
+
+    project = Path(__file__).resolve().parents[1]
+    bundle = Path(os.environ.get("BAS_ROUTE_WEATHER_MODEL", project / "data/route_weather"))
+    cache = Path(os.environ.get("BAS_ROUTE_WEATHER_CACHE", project / ".demo-runtime/route-weather-cache"))
+    _app.state.route_weather = RouteWeatherModel(bundle, cache)
     for user, password in DEMO_PASSWORDS.items():
         print(f"[демо] логин {user}: пароль {password}", flush=True)
     yield
@@ -119,6 +133,61 @@ def supplier_view(user: str = Depends(principal)):
 @app.get("/rfmap")
 def rfmap_view(user: str = Depends(dispatcher)):
     return FileResponse(STATIC_DIR / "rfmap.html")
+
+
+def arcticrisk_demo(request: Request):
+    demo = getattr(request.app.state, "arcticrisk", None)
+    if demo is None:
+        raise HTTPException(404, "Демо ArcticRisk не включено")
+    return demo
+
+
+@app.get("/arcticrisk")
+def arcticrisk_view(_demo=Depends(arcticrisk_demo)):
+    return FileResponse(STATIC_DIR / "arcticrisk.html")
+
+
+@app.get("/arcticrisk/data")
+def arcticrisk_info(demo=Depends(arcticrisk_demo)):
+    return demo.info()
+
+
+@app.get("/arcticrisk/cases/{case_id}")
+def arcticrisk_score(
+    case_id: str,
+    deadline_min: float | None = Query(None, ge=30, le=180),
+    demo=Depends(arcticrisk_demo),
+):
+    if case_id not in demo.cases:
+        raise HTTPException(404, "Неизвестный погодный эпизод")
+    return demo.score(case_id, deadline_min)
+
+
+class RouteWeatherQuery(BaseModel):
+    waypoints: list[tuple[float, float]] = Field(min_length=2, max_length=12)
+    departure_utc: datetime
+    speed_kmh: float = Field(ge=40, le=250)
+    decision_utc: datetime | None = None
+
+
+@app.get("/arcticrisk/routes", dependencies=[Depends(dispatcher)])
+def route_weather_view():
+    return FileResponse(STATIC_DIR / "route-weather.html")
+
+
+@app.post("/arcticrisk/routes/score", dependencies=[Depends(dispatcher)])
+def route_weather_score(query: RouteWeatherQuery, request: Request):
+    model = getattr(request.app.state, "route_weather", None)
+    if model is None:
+        raise HTTPException(503, "Модель метеориска маршрута не подключена")
+    from app.route_weather import WeatherUnavailable
+
+    try:
+        return model.score(query.waypoints, query.departure_utc, query.speed_kmh, query.decision_utc)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    except WeatherUnavailable as error:
+        raise HTTPException(503, str(error)) from error
 
 
 # --- Scenario control ---------------------------------------------------
