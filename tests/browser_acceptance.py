@@ -58,6 +58,7 @@ async def scenario(target, url, users, db, missing):
         assert revised["request"]["history"][-1]["previous"]["mass_g"] == 100
 
         await visit("dispatcher", "/dispatcher")
+        await js("document.querySelector('#operations > summary').click()")
         await until("!!S.plan && !!S.mapData")
         assert await js(f"S.plan.baseline.proposals.find(p=>p.request_id==={rid}).proposed_by_utc.endsWith('09:19:00Z')")
         await js("document.querySelector('#clock').value='08:10';document.querySelector('#setClock').click()")

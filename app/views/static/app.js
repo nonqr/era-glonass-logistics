@@ -30,14 +30,9 @@ document.querySelectorAll(".rail-link").forEach(a => {
 });
 if (IS_SUPPLIER) {
   el("pageTitle").textContent = "Кабинет поставщика";
-  el("pageSub").textContent = "Заявки, сроки и статус доставки";
-  el("rolePill").textContent = "Роль: поставщик";
+  el("operations").open = true;
 }
-function setSystemStatus(ok) {
-  const p = el("sysStatus");
-  p.textContent = ok ? "Система: онлайн" : "Система: нет связи";
-  p.className = "pill " + (ok ? "ok" : "bad");
-}
+
 async function post(path, body) {
   return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
 }
@@ -81,9 +76,9 @@ async function refreshAll() {
   const plan = await post("/api/plan");
   S.plan = plan;
   el("feedback").classList.remove("is-error");
-  setSystemStatus(true);
-  renderQueue(); renderSupplier(); renderLayers();
+  renderQueue(); renderLayers();
   renderKpis(); renderAnalytics(); renderSlots();
+  await renderSupplier();
 }
 
 // ---------- ключевые показатели (только то, что даёт API) ----------

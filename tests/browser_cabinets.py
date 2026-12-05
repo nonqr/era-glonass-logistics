@@ -123,10 +123,14 @@ async def browser_part(target, url, users, own):
         await until("!!S.plan && !!S.mapData && document.querySelectorAll('.pvz-pin').length === 4")
         await js("document.querySelectorAll('[data-point]')[3].click()")
         assert await js("document.querySelector('#point-address').textContent.includes('Магистральный')")
+        assert await js("document.querySelector('#ticket-end').textContent === '14:14'")
+        await js("document.querySelectorAll('[data-point]')[0].click()")
         await js("document.querySelectorAll('[data-route]')[0].click()")
         assert await js("document.querySelector('#ticket-margin').textContent.includes('44')")
         await js("document.querySelectorAll('[data-route]')[1].click()")
         assert await js("document.querySelector('#ticket-end').textContent === '14:17'")
+        assert await js("!document.querySelector('#operations').open")
+        await js("document.querySelector('#operations > summary').click()")
         assert await js("getComputedStyle(document.querySelector('#order')).display === 'none'")   # формы поставщика у диспетчера нет
         assert await js("['nav', '.controls', '#pilot'].every(s => getComputedStyle(document.querySelector(s)).display !== 'none')")
         assert await js("document.querySelectorAll('#queue .card').length >= 3")
@@ -136,7 +140,7 @@ async def browser_part(target, url, users, own):
         # диспетчер видит заявки обоих поставщиков
         for supplier in ("SUP-1", "SUP-2"):
             request = own[supplier][0]
-            assert await js(f"document.querySelector('#supplier').textContent.includes({request['label'] or request['id']!r})"), request
+            await until(f"document.querySelector('#supplier').textContent.includes({request['label'] or request['id']!r})")
         cdp.assert_clean("кабинет диспетчера")
         print("Кабинет диспетчера: очередь, план, вкладки, слои карты и подписи ветра (кириллица) — OK")
 

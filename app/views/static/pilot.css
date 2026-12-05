@@ -56,3 +56,37 @@ body.atlas-app {overflow:auto;}
 
 
 .atlas-app .shell > .controls {padding:12px 16px;}
+.atlas-app .app {display:block;}
+.atlas-app .shell {max-width:1700px;margin:auto;}
+.demo-header {display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;padding:14px clamp(16px,2.8vw,46px);background:white;border-bottom:1px solid #cad8da;}
+.wordmark {font-size:17px;letter-spacing:.02em;color:#12384b;}
+.demo-header #pageTitle {color:#536a76;}
+.sections-menu {position:relative;margin-left:auto;}
+.sections-menu summary,#operations > summary {cursor:pointer;color:#005b83;font-weight:650;padding:8px 0;}
+.sections-menu > div {position:absolute;z-index:5;right:0;top:100%;min-width:170px;background:white;border:1px solid #b8ccd2;box-shadow:0 6px 16px #11334616;}
+.sections-menu .rail-link {display:block;text-align:left;margin:0;padding:11px 16px;font-size:15px;color:#153b4c;border-radius:0;}
+.sections-menu .rail-link.active,.sections-menu .rail-link:hover {background:#e4f3f6;color:#12506a;}
+#operations {margin:0 clamp(16px,2.8vw,46px) 28px;border-top:1px solid #b7cbd0;min-width:0;}
+#operations > summary {padding:14px 0;width:fit-content;}
+#operations .controls {padding:8px 0;flex-wrap:wrap;}
+.role-supplier #operations {border:0;margin-top:20px;}
+.role-supplier #operations > summary {display:none;}
+.flight-lines {position:absolute;inset:0;width:100%;height:100%;fill:none;pointer-events:none;}
+.flight-guide,.flight-trace {vector-effect:non-scaling-stroke;stroke-linecap:round;}
+.flight-guide {stroke:#8badb6;stroke-width:2;stroke-dasharray:2 5;}
+.flight-trace {stroke:#00699c;stroke-width:3.5;stroke-dasharray:1 1;}
+.atlas-map-head,.waybill-kicker,.route-options,.rec-head,.alt,.factor,.controls label {flex-wrap:wrap;}
+.waybill,.waybill h2,.kpi,.card,.rec-time > div,.kv > *,.factor > *,.ticket-times > div {min-width:0;overflow-wrap:anywhere;}
+.atlas-app .kpi-label,.atlas-app .kpi-sub {display:block;overflow:visible;-webkit-line-clamp:unset;}
+.atlas-app .kpi-value,.atlas-app .status-chip {white-space:normal;}
+.atlas-app .status-chip {max-width:100%;}
+.atlas-app .rec-time {grid-template-columns:repeat(auto-fit,minmax(min(100%,94px),1fr));}
+.atlas-app .kv {grid-template-columns:minmax(0,2fr) minmax(0,3fr);}
+.atlas-app .work {padding-inline:0;}
+.atlas-app td,.atlas-app th {overflow-wrap:anywhere;}
+@media(max-width:450px) {
+  .demo-header {column-gap:10px;}.demo-header #pageTitle {font-size:13px;}
+  .atlas-app .controls label {max-width:100%;}
+  .atlas-app .controls select {max-width:100%;}
+  .atlas-app .stepper {gap:4px;}
+}
