@@ -11,4 +11,5 @@ build/
 *.log
 
 /data/demo.db*
+/.demo-runtime/
 /.claude/

@@ -13,7 +13,7 @@ import secrets
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -52,6 +52,11 @@ def dispatcher(user: str = Depends(principal)):
 
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    _app.state.arcticrisk = None
+    if data_dir := os.environ.get("BAS_ARCTICRISK_DATA"):
+        from app.arcticrisk_demo import ArcticRiskDemo
+
+        _app.state.arcticrisk = ArcticRiskDemo(Path(data_dir))
     for user, password in DEMO_PASSWORDS.items():
         print(f"[демо] логин {user}: пароль {password}", flush=True)
     yield
@@ -114,6 +119,34 @@ def dispatcher_view(user: str = Depends(dispatcher)):
 @app.get("/supplier")
 def supplier_view(user: str = Depends(principal)):
     return FileResponse(STATIC_DIR / "index.html")
+
+
+def arcticrisk_demo(request: Request):
+    demo = getattr(request.app.state, "arcticrisk", None)
+    if demo is None:
+        raise HTTPException(404, "Демо ArcticRisk не включено")
+    return demo
+
+
+@app.get("/arcticrisk")
+def arcticrisk_view(_demo=Depends(arcticrisk_demo)):
+    return FileResponse(STATIC_DIR / "arcticrisk.html")
+
+
+@app.get("/arcticrisk/data")
+def arcticrisk_info(demo=Depends(arcticrisk_demo)):
+    return demo.info()
+
+
+@app.get("/arcticrisk/cases/{case_id}")
+def arcticrisk_score(
+    case_id: str,
+    deadline_min: float | None = Query(None, ge=30, le=180),
+    demo=Depends(arcticrisk_demo),
+):
+    if case_id not in demo.cases:
+        raise HTTPException(404, "Неизвестный погодный эпизод")
+    return demo.score(case_id, deadline_min)
 
 
 # --- Scenario control ---------------------------------------------------
