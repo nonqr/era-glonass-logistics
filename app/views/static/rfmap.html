@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<link rel="icon" href="data:,">
 <title>BAS AeroLogistics — интерактивная карта эксплуатации БАС РФ</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/static/vendor/maplibre-gl.css">
@@ -10,10 +11,11 @@
 body, html { margin: 0; height: 100%; font-family: system-ui, sans-serif; background: #12202e; color: #e8f0f8; }
 #rfmap { position: absolute; top: 0; bottom: 0; left: 0; right: 0; }
 .rf-panel { position: absolute; top: 10px; left: 10px; width: 330px; max-height: calc(100% - 20px);
-  overflow-y: auto; background: rgba(18, 32, 46, 0.95); border: 1px solid #2a4a66; border-radius: 8px; padding: 14px; z-index: 10; }
+  overflow-y: auto; overflow-x: hidden; box-sizing: border-box; background: rgba(18, 32, 46, 0.95); border: 1px solid #2a4a66; border-radius: 8px; padding: 14px; z-index: 10; }
 .rf-panel h2 { margin: 0 0 8px; font-size: 15px; color: #7fb3d5; }
 .rf-panel h3 { margin: 10px 0 4px; font-size: 13px; color: #9cc4e0; }
 .rf-panel select, .rf-panel input { background: #0d1a26; color: #e8f0f8; border: 1px solid #2a4a66; border-radius: 4px; padding: 3px 6px; }
+.rf-panel select { min-width: 0; max-width: 210px; text-overflow: ellipsis; }
 .rf-panel button { background: #2a6284; color: #fff; border: none; border-radius: 4px; padding: 5px 12px; cursor: pointer; margin-top: 6px; }
 .rf-panel button:hover { background: #3a7aa4; }
 .rf-panel button.active { background: #37b26c; }

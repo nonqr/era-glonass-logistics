@@ -1,82 +1,44 @@
-"""Run from project root with python tests/browser_acceptance.py (Edge and websockets)."""
+"""Run from project root with python tests/browser_acceptance.py (Edge and websockets).
+Авторизация подставляется только в запросы к своему серверу; ошибки JS-консоли валят тест."""
 import asyncio
-import base64
 import json
 import os
 from pathlib import Path
 import secrets
-import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
-
-# Байпас системного прокси для локальных соединений (Edge debug, uvicorn)
-import os as _os
-for _v in ("NO_PROXY", "no_proxy"):
-    _os.environ.setdefault(_v, "127.0.0.1,localhost")
 
 import requests
 import websockets
 
-# Локальные соединения должны обходить системный прокси (если он задан)
-_NO_PROXY = {"http": None, "https": None}
+import cdp_support as cs
+from cdp_support import NO_PROXY as _NO_PROXY, free_port, wait_for_server
 
-
-def free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
-def wait_for_server(url):
-    for _ in range(100):
-        try:
-            return requests.get(url, timeout=1, proxies=_NO_PROXY)
-        except requests.ConnectionError:
-            time.sleep(.1)
-    raise TimeoutError(url)
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 
 async def scenario(target, url, users, db, missing):
     async with websockets.connect(target, max_size=2**24) as channel:
-        sequence = 0
-
-        async def call(method, **params):
-            nonlocal sequence
-            sequence += 1
-            await channel.send(json.dumps(dict(id=sequence, method=method, params=params)))
-            while True:
-                reply = json.loads(await channel.recv())
-                if reply.get("id") == sequence:
-                    return reply["result"]
-
-        async def js(expression):
-            result = await call("Runtime.evaluate", expression=expression, returnByValue=True,
-                                awaitPromise=True)
-            assert "exceptionDetails" not in result, result
-            return result["result"].get("value")
+        cdp = await cs.Cdp(channel, url).start()
+        call, js = cdp.call, cdp.js
 
         async def until(expression):
-            for _ in range(100):
-                if await js(expression):
-                    return
-                await asyncio.sleep(.1)
-            raise AssertionError(expression)
+            await cdp.until(expression, attempts=100, delay=.1)
 
         async def visit(user, path):
-            value = base64.b64encode(f"{user}:{users[user]}".encode()).decode()
-            await call("Network.setExtraHTTPHeaders", headers={"Authorization": "Basic " + value})
-            await call("Page.navigate", url=url + path)
-            await until("location.pathname === " + json.dumps(path) + " && document.readyState==='complete'")
+            await cdp.login_as(user, users[user])
+            await cdp.open(path)
 
-        await call("Network.enable")
         await visit("SUP-2", "/supplier")
         await until("!!document.querySelector('#order:not([hidden])') && S.clock.length>5")
         await js("""const f=document.querySelector('#order'); f.elements.label.value='Browser cargo';
                  f.elements.mass_g.value=200; f.elements.pickup_site_id.value='UNKNOWN'; f.requestSubmit()""")
         await until("document.querySelector('#feedback').textContent.includes('Неизвестная площадка')")
+        # Единственная ожидаемая «ошибка» в консоли — HTTP 422 на заведомо неверную площадку
+        expected = cdp.take_problems()
+        assert len(expected) == 1 and "422" in expected[0], expected
         assert await js("!f.querySelector('button').disabled")
         loading = await js("""f.elements.mass_g.value=100; f.elements.pickup_site_id.value='P1';
                            f.elements.due.value='09:10'; f.requestSubmit();
@@ -122,7 +84,8 @@ async def scenario(target, url, users, db, missing):
         assert mass == 200 and deadline.endswith("10:00:00Z")
         await visit("SUP-2", "/supplier")
         await until("Array.from(document.querySelectorAll('#supplier .card')).some(e=>e.textContent.includes('Browser cargo') && e.textContent.includes('10:00Z') && e.textContent.includes('09:10Z'))")
-        print("Edge: supplier form, plan, closure, terrain, confirmation, SQLite and cabinet verified")
+        cdp.assert_clean("кейс Т1")
+        print("Edge: supplier form, plan, closure, terrain, confirmation, SQLite, cabinet and clean console verified")
 
 
 def main():
@@ -139,8 +102,9 @@ def main():
                                   cwd=directory if missing else None)
         try:
             wait_for_server(url)
-            edge = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft/Edge/Application/msedge.exe"
+            edge = cs.EDGE
             browser = subprocess.Popen([str(edge), "--headless", "--no-first-run",
+                                        "--no-proxy-server", "--window-size=1500,950",
                                         f"--user-data-dir={directory}/profile", f"--remote-debugging-port={debug}",
                                         "about:blank"], stderr=subprocess.DEVNULL)
             try:

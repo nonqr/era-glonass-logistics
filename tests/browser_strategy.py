@@ -10,79 +10,32 @@
 
 Запуск: python tests/browser_strategy.py
 Требует Edge + доступность локального сервера.
+Авторизация подставляется только в запросы к своему серверу; ошибки JS-консоли валят тест.
 """
 import asyncio
-import base64
-import http.client
 import json
 import os
 from pathlib import Path
 import secrets
-import socket
 import subprocess
 import sys
 import tempfile
-import time
 
-for _v in ("NO_PROXY", "no_proxy"):
-    os.environ.setdefault(_v, "127.0.0.1,localhost")
-
-import requests
 import websockets
 
-_NO_PROXY = {"http": None, "https": None}
-EDGE = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / \
-    "Microsoft/Edge/Application/msedge.exe"
+import cdp_support as cs
 
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def wait_server(url):
-    for _ in range(100):
-        try:
-            return requests.get(url, timeout=1, proxies=_NO_PROXY)
-        except requests.ConnectionError:
-            time.sleep(.1)
-    raise TimeoutError(url)
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 
 async def run_strategy(target, url, password):
     async with websockets.connect(target, max_size=2**24) as ws:
-        seq = 0
-
-        async def call(method, **params):
-            nonlocal seq
-            seq += 1
-            await ws.send(json.dumps({"id": seq, "method": method, "params": params}))
-            while True:
-                r = json.loads(await ws.recv())
-                if r.get("id") == seq:
-                    return r.get("result", r)
-
-        async def js(expr):
-            r = await call("Runtime.evaluate", expression=expr,
-                           returnByValue=True, awaitPromise=True)
-            assert "exceptionDetails" not in r, r
-            return r.get("result", {}).get("value")
-
-        async def until(expr, tries=200):
-            for _ in range(tries):
-                if await js(expr):
-                    return True
-                await asyncio.sleep(.2)
-            raise AssertionError(f"Timeout: {expr}")
-
-        auth = base64.b64encode(f"dispatcher:{password}".encode()).decode()
-        await call("Network.enable")
-        await call("Network.setExtraHTTPHeaders", headers={"Authorization": "Basic " + auth})
+        cdp = await cs.Cdp(ws, url).start()
+        call, js, until = cdp.call, cdp.js, cdp.until
+        cdp.login("dispatcher", password)
 
         # 1. Открыть стратегический кабинет
-        await call("Page.navigate", url=url + "/strategy")
-        await until("document.readyState === 'complete' && !!document.getElementById('stratCanvas')")
+        await cdp.open("/strategy", "document.readyState === 'complete' && !!document.getElementById('stratCanvas')")
         print("Strategy page: loaded OK")
 
         # 2. Дождаться инициализации данных (порты и поселения)
@@ -150,51 +103,43 @@ async def run_strategy(target, url, password):
             50
         )
         reli_text = await js("document.getElementById('reliResult').textContent")
-        print(f"Reliability: {str(reli_text).encode('ascii','replace').decode()[:80]}")
+        print(f"Reliability: {str(reli_text)[:80]}")
         assert "p_fail" in str(reli_text), "Вейбулл не рассчитан"
 
         # 8. Демо-состояние не изменилось
-        await call("Page.navigate", url=url + "/api/demo/state")
-        await until("document.readyState === 'complete'", 50)
+        cdp.assert_clean("стратегический кабинет")
+        await cdp.open("/api/demo/state")
         demo_body = await js("document.body.textContent")
         demo_state = json.loads(demo_body)
         bookings_count = len(demo_state.get("bookings", []))
         print(f"Demo state bookings: {bookings_count} (not changed by strategy)")
 
-        print("T35 STRATEGY: page, settlements, optimizer, budget-compare, ablation, reliability, state-unchanged — VERIFIED")
+        print("T35 STRATEGY: page, settlements, optimizer, budget-compare, ablation, reliability, state-unchanged, clean console — VERIFIED")
 
 
 def main():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         db = str(Path(td) / "demo.db")
         password = secrets.token_hex(12)
-        http_port, debug_port = free_port(), free_port()
+        http_port, debug_port = cs.free_port(), cs.free_port()
         url = f"http://127.0.0.1:{http_port}"
         env = dict(os.environ, BAS_DB=db, BAS_DISPATCHER_PASSWORD=password,
                    NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
         server = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "app.api:app", "--port", str(http_port)],
-            env=env, cwd=Path(__file__).resolve().parents[1],
+            env=env, cwd=cs.ROOT,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         try:
-            wait_server(url + "/")
+            cs.wait_for_server(url + "/")
             browser = subprocess.Popen(
-                [str(EDGE), "--headless", "--no-first-run", "--no-proxy-server",
+                [str(cs.EDGE), "--headless", "--no-first-run", "--no-proxy-server", "--window-size=1500,950",
                  f"--user-data-dir={td}/profile",
                  f"--remote-debugging-port={debug_port}", "about:blank"],
                 stderr=subprocess.DEVNULL,
             )
             try:
-                for _ in range(60):
-                    try:
-                        conn = http.client.HTTPConnection("127.0.0.1", debug_port, timeout=2)
-                        conn.request("GET", "/json/list")
-                        pages = json.loads(conn.getresponse().read())
-                        break
-                    except Exception:
-                        time.sleep(.5)
-                ws = next(p["webSocketDebuggerUrl"] for p in pages if p["type"] == "page")
+                ws = cs.page_websocket(debug_port)
                 asyncio.run(asyncio.wait_for(
                     run_strategy(ws, url, password), timeout=180
                 ))

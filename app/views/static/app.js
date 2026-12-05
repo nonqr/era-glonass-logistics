@@ -7,7 +7,19 @@ const S = { branch: "closure_0810", clock: "08:05", plan: null, mapData: null, s
 function el(id) { return document.getElementById(id); }
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function hhmm(iso) { return iso ? iso.slice(11, 16) : "—"; }
-async function api(path, opts) { const r = await fetch(path, opts); return r.json(); }
+// Ответы 401/403 — не данные, а отказ в доступе: превращаем их в понятную ошибку,
+// иначе тело {"detail": ...} принимается за состояние демо (S.clock === undefined).
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (r.status === 401 || r.status === 403) {
+    const detail = (await r.json().catch(() => ({}))).detail;
+    throw new Error(r.status === 401
+      ? "Требуется вход (HTTP 401). Обновите страницу и введите логин и пароль: диспетчер — /dispatcher, поставщик — /supplier."
+      : `${detail || "Доступ запрещён"} (HTTP 403). Этот логин не открывает панель диспетчера: кабинет поставщика — /supplier.`);
+  }
+  return r.json();
+}
+function fail(error) { el("feedback").textContent = error.message; }
 async function post(path, body) {
   return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
 }
@@ -43,6 +55,7 @@ async function refreshAll() {
     return renderSupplier();
   }
   const [state, mapData] = await Promise.all([api("/api/demo/state"), api("/api/map/data")]);
+  if (!state.clock || !state.branch) throw new Error(state.detail || "Некорректный ответ /api/demo/state");
   S.state = state; S.mapData = mapData;
   S.branch = state.branch; S.clock = state.clock;
   el("branch").value = S.branch;
@@ -77,13 +90,15 @@ function proposalCard(p, ev) {
 }
 
 async function acceptProposal(rid) {
-  const res = await post(`/api/book/${rid}`, {});
-  if (!res.ok) {
-    alert("Фиксация отклонена (HTTP " + res.http_status + "): " + (res.reason || ""));
-  } else if (res.replay) {
-    console.info("Повтор запроса вернул прежний результат:", res.booking_id);
-  }
-  refreshAll();
+  try {
+    const res = await post(`/api/book/${rid}`, {});
+    if (!res.ok) {
+      alert("Фиксация отклонена (HTTP " + res.http_status + "): " + (res.reason || ""));
+    } else if (res.replay) {
+      console.info("Повтор запроса вернул прежний результат:", res.booking_id);
+    }
+  } catch (error) { return fail(error); }
+  refreshAll().catch(fail);
 }
 
 function renderQueue() {
@@ -204,8 +219,9 @@ function renderMap() {
 function initMap() {
   const map = new maplibregl.Map({
     container: "map",
-    style: { version: 8, sources: {}, layers: [
-      { id: "bg", type: "background", paint: { "background-color": "#12202e" } }]},
+    style: { version: 8, sources: {},
+      glyphs: location.origin + "/static/fonts/{fontstack}/{range}.pbf",  // локальные глифы Noto Sans (кириллица)
+      layers: [{ id: "bg", type: "background", paint: { "background-color": "#12202e" } }]},
     center: [37.72, 55.46], zoom: 10.2,
   });
   S.map = map;
@@ -224,6 +240,7 @@ function initMap() {
     map.addLayer({ id: "windPts", type: "symbol", source: "demo",
       filter: ["==", ["get", "layer"], "wind"],
       layout: { "text-field": ["concat", "→ ", ["get", "ms"], " м/с"],
+                "text-font": ["KlokanTech Noto Sans Regular"],
                 "text-size": 12, "text-allow-overlap": true },
       paint: { "text-color": "#b9d7f5" } });
     map.addLayer({ id: "metarPts", type: "circle", source: "demo",
@@ -268,16 +285,16 @@ function showMetarPopup(p, lngLat) {
 
 // ---------- controls ----------
 el("branch").addEventListener("change", async e => {
-  await post(`/api/demo/branch/${e.target.value}`);
-  refreshAll();
+  try { await post(`/api/demo/branch/${e.target.value}`); } catch (error) { return fail(error); }
+  refreshAll().catch(fail);
 });
 el("setClock").addEventListener("click", async () => {
-  await post(`/api/demo/clock/${el("clock").value}`);
-  refreshAll();
+  try { await post(`/api/demo/clock/${el("clock").value}`); } catch (error) { return fail(error); }
+  refreshAll().catch(fail);
 });
 el("reset").addEventListener("click", async () => {
-  await post(`/api/demo/reset?branch=${el("branch").value}`);
-  refreshAll();
+  try { await post(`/api/demo/reset?branch=${el("branch").value}`); } catch (error) { return fail(error); }
+  refreshAll().catch(fail);
 });
 
 el("supplier").addEventListener("click", async event => {
@@ -320,4 +337,4 @@ el("order").onsubmit = async event => {
   } catch (error) { el("feedback").textContent = error.message; }
   finally { button.disabled = false; }
 };
-refreshAll().catch(error => { el("feedback").textContent = error.message; });
+refreshAll().catch(fail);

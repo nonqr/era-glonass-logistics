@@ -43,6 +43,11 @@ const RF_GRID = [
 const LEVEL_COLOR = {green:'#37b26c', yellow:'#e2a33c', orange:'#e07b3c', red:'#e05656', gray:'#9a9a9a'};
 const LEVEL_RU = {green:'Допустимо', yellow:'Умеренный риск', orange:'Высокий риск', red:'Недопустимо', gray:'Нет данных'};
 
+// Шрифт подписей на карте. Глифы лежат локально (static/fonts/<имя шрифта>/<диапазон>.pbf):
+// Noto Sans с кириллицей, работает без внешних серверов шрифтов.
+const FONT = ['KlokanTech Noto Sans Regular'];
+const GLYPHS_URL = location.origin + '/static/fonts/{fontstack}/{range}.pbf';
+
 // --- WMO-коды (подмножество) ---
 const WMO = {0:'ясно',1:'пр. ясно',2:'перем. облачн.',3:'облачно',45:'туман',
   51:'морось',53:'морось',55:'сил. морось',61:'дождь',63:'дождь',65:'сил. дождь',
@@ -56,6 +61,7 @@ async function initMap() {
     container: 'rfmap',
     style: {
       version: 8,
+      glyphs: GLYPHS_URL,
       sources: {
         osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
                tileSize: 256, attribution: '© OpenStreetMap contributors' },
@@ -69,7 +75,16 @@ async function initMap() {
   });
   S.map = map;
 
-  map.on('load', async () => {
+  // Профили БАС не зависят от карты — грузим сразу, не дожидаясь события 'load'.
+  const uasReady = loadUAS();
+
+  // Слои и данные инициализируются ровно один раз, как только загружен стиль.
+  // Событие 'load' MapLibre генерирует из цикла отрисовки, и оно может не прийти
+  // (карта уже loaded(), а новой отрисовки нет) — поэтому есть запасные триггеры.
+  let setupStarted = false;
+  const setupMap = async () => {
+    if (setupStarted) return;
+    setupStarted = true;
     // GeoJSON источники
     ['metar-src','grid-src','route-src','point-src'].forEach(id =>
       map.addSource(id, {type:'geojson', data:{type:'FeatureCollection',features:[]}}));
@@ -91,19 +106,25 @@ async function initMap() {
         'circle-stroke-width': 1.5,
       }});
     map.addLayer({id:'grid-labels', type:'symbol', source:'grid-src',
-      layout:{'text-field':['get','weather_line'],'text-size':11,'text-allow-overlap':true},
+      layout:{'text-field':['get','weather_line'],'text-font':FONT,'text-size':11,'text-allow-overlap':true},
       paint:{'text-color':'#ffffff','text-halo-color':'#000','text-halo-width':1}});
+    // Названия городов-ориентиров (русские) — под кругом оценки; показываем всегда,
+    // иначе их вытесняют подписи METAR (они выше по порядку слоёв и размещаются первыми)
+    map.addLayer({id:'grid-names', type:'symbol', source:'grid-src',
+      layout:{'text-field':['get','label'],'text-font':FONT,'text-size':12,
+              'text-anchor':'top','text-offset':[0,2.0],'text-allow-overlap':true},
+      paint:{'text-color':'#e8f0f8','text-halo-color':'#0d1a26','text-halo-width':1.6}});
 
     map.addLayer({id:'metar-circles', type:'circle', source:'metar-src',
       paint:{'circle-radius':7,'circle-color':'#4f9cf9','circle-stroke-color':'#fff','circle-stroke-width':1.5}});
     map.addLayer({id:'metar-labels', type:'symbol', source:'metar-src',
-      layout:{'text-field':['get','label'],'text-size':10,'text-offset':[0,1.3],'text-allow-overlap':false},
+      layout:{'text-field':['get','label'],'text-font':FONT,'text-size':10,'text-offset':[0,1.3],'text-allow-overlap':false},
       paint:{'text-color':'#b9d7f5','text-halo-color':'#0d1a26','text-halo-width':1}});
 
     map.addLayer({id:'point-markers', type:'circle', source:'point-src',
       paint:{'circle-radius':10,'circle-color':['get','color'],'circle-stroke-color':'#fff','circle-stroke-width':2,'circle-opacity':0.85}});
     map.addLayer({id:'point-labels', type:'symbol', source:'point-src',
-      layout:{'text-field':['get','label'],'text-size':11,'text-offset':[0,-1.5],'text-allow-overlap':true},
+      layout:{'text-field':['get','label'],'text-font':FONT,'text-size':11,'text-offset':[0,-1.5],'text-allow-overlap':true},
       paint:{'text-color':'#fff','text-halo-color':'#000','text-halo-width':1}});
 
     // Кликовые хуки
@@ -115,11 +136,16 @@ async function initMap() {
     map.on('mouseenter', 'grid-circles', () => map.getCanvas().style.cursor = 'pointer');
     map.on('mouseleave', 'grid-circles', () => map.getCanvas().style.cursor = '');
 
-    // Загружаем данные
-    await Promise.all([loadUAS(), loadMETAR(), loadWeatherGrid()]);
+    // Загружаем данные (погодной сетке нужен выбранный профиль БАС)
+    await uasReady;
+    await Promise.all([loadMETAR(), loadWeatherGrid()]);
     updateLayers();
     el('rfStatus').textContent = '✓ карта готова';
-  });
+  };
+
+  map.once('style.load', setupMap);
+  map.once('load', setupMap);
+  map.once('idle', setupMap);
 }
 
 // =========================================================================
@@ -196,7 +222,7 @@ function renderMETAR(obs) {
 function weatherLine(w) {
   if (!w) return '?';
   const cur = w.current || {};
-  const spd = cur.wind_speed_10m != null ? Math.round(cur.wind_speed_10m) + 'm/s' : '';
+  const spd = cur.wind_speed_10m != null ? Math.round(cur.wind_speed_10m) + ' м/с' : '';
   const t = cur.temperature_2m != null ? cur.temperature_2m.toFixed(0) + '°' : '';
   const wx = cur.weather_code != null ? (WMO[cur.weather_code] || `${cur.weather_code}`) : '';
   return [t, spd, wx].filter(Boolean).join(' ');
@@ -228,9 +254,11 @@ function renderWeatherGrid(pts) {
 
 function updateLayers() {
   const vis = v => v ? 'visible' : 'none';
-  const lm = el('lyrMetar').checked; const lw = el('lyrWeather').checked;
-  ['metar-circles','metar-labels'].forEach(id => S.map.setLayoutProperty(id,'visibility',vis(lm)));
-  ['grid-circles','grid-labels'].forEach(id => S.map.setLayoutProperty(id,'visibility',vis(lw)));
+  const show = (ids, on) => ids.forEach(id => S.map.getLayer(id) && S.map.setLayoutProperty(id, 'visibility', vis(on)));
+  show(['metar-circles','metar-labels'], el('lyrMetar').checked);
+  show(['grid-circles','grid-labels'], el('lyrWeather').checked);
+  show(['grid-names'], el('lyrCities').checked);                  // «Города-ориентиры»
+  show(['point-markers','point-labels'], el('lyrZones').checked); // «Зоны оценки (по клику)»
 }
 
 // =========================================================================
