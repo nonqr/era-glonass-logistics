@@ -40,7 +40,7 @@ const RF_GRID = [
   {id:'rostov', label:'Ростов-на-Дону', lat:47.23, lng:39.72},
 ];
 
-const LEVEL_COLOR = {green:'#37b26c', yellow:'#e2a33c', orange:'#e07b3c', red:'#e05656', gray:'#9a9a9a'};
+const LEVEL_COLOR = {green:'#138a52', yellow:'#e0a100', orange:'#c2410c', red:'#c3283a', gray:'#74839f'};
 const LEVEL_RU = {green:'Допустимо', yellow:'Умеренный риск', orange:'Высокий риск', red:'Недопустимо', gray:'Нет данных'};
 
 // Шрифт подписей на карте. Глифы лежат локально (static/fonts/<имя шрифта>/<диапазон>.pbf):
@@ -74,6 +74,8 @@ async function initMap() {
     maxBounds: [[-30, 35], [200, 85]],
   });
   S.map = map;
+  // Панель управления слева перекрывает карту: сдвигаем центр вида вправо, чтобы запад РФ (Москва) был виден
+  if (map.setPadding) map.setPadding({left: 360, top: 0, right: 0, bottom: 0});
 
   // Профили БАС не зависят от карты — грузим сразу, не дожидаясь события 'load'.
   const uasReady = loadUAS();
@@ -92,40 +94,40 @@ async function initMap() {
     // Слои
     map.addLayer({id:'route-line', type:'line', source:'route-src',
       filter:['==',['get','type'],'route'],
-      paint:{'line-color':'#4f9cf9','line-width':3,'line-dasharray':[1,0]}});
+      paint:{'line-color':'#1c5df0','line-width':3,'line-dasharray':[1,0]}});
     map.addLayer({id:'route-line-alt', type:'line', source:'route-src',
       filter:['==',['get','type'],'route-alt'],
-      paint:{'line-color':'#e2a33c','line-width':2,'line-dasharray':[4,3]}});
+      paint:{'line-color':'#c2410c','line-width':2,'line-dasharray':[4,3]}});
 
     map.addLayer({id:'grid-circles', type:'circle', source:'grid-src',
       paint:{
         'circle-radius': 22,
         'circle-color': ['get','color'],
-        'circle-opacity': 0.42,
+        'circle-opacity': 0.5,
         'circle-stroke-color': ['get','color'],
         'circle-stroke-width': 1.5,
       }});
     map.addLayer({id:'grid-labels', type:'symbol', source:'grid-src',
       layout:{'text-field':['get','weather_line'],'text-font':FONT,'text-size':11,'text-allow-overlap':true},
-      paint:{'text-color':'#ffffff','text-halo-color':'#000','text-halo-width':1}});
+      paint:{'text-color':'#0a1f44','text-halo-color':'#ffffff','text-halo-width':2}});
     // Названия городов-ориентиров (русские) — под кругом оценки; показываем всегда,
     // иначе их вытесняют подписи METAR (они выше по порядку слоёв и размещаются первыми)
     map.addLayer({id:'grid-names', type:'symbol', source:'grid-src',
       layout:{'text-field':['get','label'],'text-font':FONT,'text-size':12,
               'text-anchor':'top','text-offset':[0,2.0],'text-allow-overlap':true},
-      paint:{'text-color':'#e8f0f8','text-halo-color':'#0d1a26','text-halo-width':1.6}});
+      paint:{'text-color':'#0a1f44','text-halo-color':'#ffffff','text-halo-width':2}});
 
     map.addLayer({id:'metar-circles', type:'circle', source:'metar-src',
-      paint:{'circle-radius':7,'circle-color':'#4f9cf9','circle-stroke-color':'#fff','circle-stroke-width':1.5}});
+      paint:{'circle-radius':7,'circle-color':'#1c5df0','circle-stroke-color':'#fff','circle-stroke-width':1.5}});
     map.addLayer({id:'metar-labels', type:'symbol', source:'metar-src',
       layout:{'text-field':['get','label'],'text-font':FONT,'text-size':10,'text-offset':[0,1.3],'text-allow-overlap':false},
-      paint:{'text-color':'#b9d7f5','text-halo-color':'#0d1a26','text-halo-width':1}});
+      paint:{'text-color':'#154ccb','text-halo-color':'#ffffff','text-halo-width':2}});
 
     map.addLayer({id:'point-markers', type:'circle', source:'point-src',
       paint:{'circle-radius':10,'circle-color':['get','color'],'circle-stroke-color':'#fff','circle-stroke-width':2,'circle-opacity':0.85}});
     map.addLayer({id:'point-labels', type:'symbol', source:'point-src',
       layout:{'text-field':['get','label'],'text-font':FONT,'text-size':11,'text-offset':[0,-1.5],'text-allow-overlap':true},
-      paint:{'text-color':'#fff','text-halo-color':'#000','text-halo-width':1}});
+      paint:{'text-color':'#0a1f44','text-halo-color':'#ffffff','text-halo-width':2}});
 
     // Кликовые хуки
     map.on('click', 'metar-circles', e => showMetarPopup(e.features[0].properties, e.lngLat));
@@ -231,7 +233,7 @@ function weatherLine(w) {
 function renderWeatherGrid(pts) {
   const features = pts.map(pt => {
     const level = pt.assess?.level || 'gray';
-    const color = LEVEL_COLOR[level] || '#9a9a9a';
+    const color = LEVEL_COLOR[level] || '#74839f';
     return {
       type: 'Feature',
       geometry: {type: 'Point', coordinates: [pt.lng, pt.lat]},
@@ -277,14 +279,14 @@ function showGridPopup(p, lngLat) {
   const cur = JSON.parse(p.weather || '{}');
   const hard = JSON.parse(p.hard_blocks || '[]');
   const warns = JSON.parse(p.warnings || '[]');
-  const color = LEVEL_COLOR[p.level] || '#9a9a9a';
+  const color = LEVEL_COLOR[p.level] || '#74839f';
   const stale = p.cache === 'stale' ? ' ⚠ кеш устарел' : '';
   const html = `<b>${esc(p.label)}</b> &nbsp; <span style="color:${color}">${esc(p.level_ru)}</span><br>
     T=${fmt(cur.temperature_2m)}°C &nbsp; ветер ${fmt(cur.wind_speed_10m)} м/с (порывы ${fmt(cur.wind_gusts_10m)}) <br>
     видимость ${cur.visibility != null ? (cur.visibility/1000).toFixed(1) + ' км' : '—'} &nbsp;
     влажность ${fmt(cur.relative_humidity_2m, 0)}%<br>
-    ${hard.map(x => `<div style="color:#e05656">⛔ ${esc(x)}</div>`).join('')}
-    ${warns.map(x => `<div style="color:#e2a33c">⚠ ${esc(x)}</div>`).join('')}
+    ${hard.map(x => `<div style="color:#c3283a">⛔ ${esc(x)}</div>`).join('')}
+    ${warns.map(x => `<div style="color:#a96300">⚠ ${esc(x)}</div>`).join('')}
     <span style="font-size:10px">Open-Meteo${stale} · оценка, не разрешение</span>`;
   new maplibregl.Popup().setLngLat(lngLat).setHTML(html).addTo(S.map);
 }
@@ -326,7 +328,7 @@ async function assessPoint(lat, lng, label) {
   const payload = parseFloat(el('payloadKg').value) || 0;
   try {
     const r = await API.post('/api/rf/assess', {lat, lng, uas_id: uasId, payload_kg: payload});
-    const color = LEVEL_COLOR[r.level] || '#9a9a9a';
+    const color = LEVEL_COLOR[r.level] || '#74839f';
     const blocks = (r.hard_blocks || []).map(x => `<div class="badbox">⛔ ${esc(x)}</div>`).join('');
     const warns = (r.warnings || []).map(x => `<div class="warnbox">⚠ ${esc(x)}</div>`).join('');
     const factors = (r.factors || []).map(f =>
@@ -361,9 +363,9 @@ function updateAssessMarker(lat, lng, label, color) {
 function updateRouteMarkers() {
   const features = [];
   if (S.ptA) features.push({type:'Feature', geometry:{type:'Point', coordinates:S.ptA},
-    properties:{label:'А', color:'#4f9cf9'}});
+    properties:{label:'А', color:'#1c5df0'}});
   if (S.ptB) features.push({type:'Feature', geometry:{type:'Point', coordinates:S.ptB},
-    properties:{label:'Б', color:'#37b26c'}});
+    properties:{label:'Б', color:'#138a52'}});
   const src = S.map.getSource('point-src');
   if (src) src.setData({type:'FeatureCollection', features});
   // Маршрутная линия
@@ -428,3 +430,14 @@ el('payloadKg').addEventListener('change', () => loadWeatherGrid());
 
 // Старт
 initMap();
+
+// Индикатор сети: карта работает на внешних источниках (OSM, Open-Meteo, METAR)
+function updateNet() {
+  const on = navigator.onLine;
+  el('netWarn').hidden = on;
+  el('netPill').textContent = on ? 'Сеть: онлайн' : 'Сеть: нет связи';
+  el('netPill').className = 'pill ' + (on ? 'ok' : 'bad');
+}
+window.addEventListener('online', updateNet);
+window.addEventListener('offline', updateNet);
+updateNet();

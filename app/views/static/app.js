@@ -19,7 +19,25 @@ async function api(path, opts) {
   }
   return r.json();
 }
-function fail(error) { el("feedback").textContent = error.message; }
+function fail(error) { const f = el("feedback"); f.textContent = error.message; f.classList.add("is-error"); }
+
+// ---------- оболочка: роль, навигация, статус системы ----------
+const IS_SUPPLIER = location.pathname === "/supplier";
+document.body.classList.toggle("role-supplier", IS_SUPPLIER);
+document.querySelectorAll(".rail-link").forEach(a => {
+  if (IS_SUPPLIER && a.dataset.role === "dispatcher") a.hidden = true;   // поставщик не видит служебные разделы
+  a.classList.toggle("active", a.dataset.path === (location.pathname === "/" ? "/dispatcher" : location.pathname));
+});
+if (IS_SUPPLIER) {
+  el("pageTitle").textContent = "Кабинет поставщика";
+  el("pageSub").textContent = "Заявки, сроки и статус доставки";
+  el("rolePill").textContent = "Роль: поставщик";
+}
+function setSystemStatus(ok) {
+  const p = el("sysStatus");
+  p.textContent = ok ? "Система: онлайн" : "Система: нет связи";
+  p.className = "pill " + (ok ? "ok" : "bad");
+}
 async function post(path, body) {
   return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
 }
@@ -46,7 +64,7 @@ function chip(status) {
 
 // ---------- refresh ----------
 async function refreshAll() {
-  if (location.pathname === "/supplier") {
+  if (IS_SUPPLIER) {
     document.querySelector('[data-tab="supplier"]')?.click();
     el("order").hidden = false;
     document.querySelector(".controls").hidden = true;
@@ -54,15 +72,121 @@ async function refreshAll() {
     el("map").hidden = true;
     return renderSupplier();
   }
-  const [state, mapData] = await Promise.all([api("/api/demo/state"), api("/api/map/data")]);
+  const [state, mapData, slots] = await Promise.all([
+    api("/api/demo/state"), api("/api/map/data"), api("/api/slots").catch(() => null)]);
   if (!state.clock || !state.branch) throw new Error(state.detail || "Некорректный ответ /api/demo/state");
-  S.state = state; S.mapData = mapData;
+  S.state = state; S.mapData = mapData; S.slots = slots && slots.slots ? slots.slots : [];
   S.branch = state.branch; S.clock = state.clock;
   el("branch").value = S.branch;
   el("clock").value = S.clock.slice(11, 16);
   const plan = await post("/api/plan");
   S.plan = plan;
+  el("feedback").classList.remove("is-error");
+  setSystemStatus(true);
   renderQueue(); renderSupplier(); renderLayers(); renderMap();
+  renderKpis(); renderAnalytics(); renderSlots();
+}
+
+// ---------- ключевые показатели (только то, что даёт API) ----------
+const BRANCH_KEY = b => (b === "baseline_only" ? "baseline" : "closure");
+const rub = n => Number(n || 0).toLocaleString("ru-RU") + " ₽";
+function minutes(a, b) { return Math.round((new Date(a) - new Date(b)) / 60000); }
+
+function renderKpis() {
+  const reqs = (S.state.requests || []).filter(r => r.status !== "cancelled");
+  const accepted = reqs.filter(r => r.status === "accepted").length;
+  const slots = S.slots || [];
+  const crafts = [...new Set(slots.map(s => s.craft_id))];
+  const freeCrafts = [...new Set(slots.filter(s => s.available).map(s => s.craft_id))];
+  const metrics = (S.plan.strategies || {})[BRANCH_KEY(S.state.branch)]?.ours;
+  const booked = new Set((S.state.bookings || []).filter(b => b.status === "confirmed").map(b => b.option?.slot_id));
+  const active = BRANCH_KEY(S.state.branch) === "closure" ? S.plan.closure : S.plan.baseline;
+  const sectors = (S.mapData.features || []).filter(f => f.properties.layer === "weather_sector");
+  const closedNow = sectors.filter(f => f.properties.confirmed_closure === true).length;
+  const conflicts = (active.proposals || []).filter(p => !p.feasible || p.conflict_reason).length + (active.conflict ? 1 : 0);
+  const risks = closedNow + conflicts;
+  const kpi = (cls, label, value, sub) =>
+    `<div class="kpi ${cls}"><div class="kpi-label" title="${esc(label)}">${esc(label)}</div><div class="kpi-value">${value}</div><div class="kpi-sub" title="${esc(sub)}">${esc(sub)}</div></div>`;
+  const met = metrics ? `${metrics.requested_met}<small> / ${metrics.requests}</small>` : "—";
+  el("kpis").innerHTML = [
+    kpi("", "Активные заявки", reqs.length, `приняты: ${accepted} · ждут: ${reqs.length - accepted}`),
+    kpi(freeCrafts.length ? "ok" : "bad", "Доступные БАС", `${freeCrafts.length}<small> / ${crafts.length}</small>`,
+        slots.length ? `рейсов: ${slots.filter(s => s.available).length} из ${slots.length}` : "нет данных о рейсах"),
+    kpi(metrics && metrics.requested_met < metrics.requests ? "warn" : "ok", "Сроки соблюдены", met,
+        metrics ? `задержка: ${metrics.delay_min} мин` : "нет расчёта"),
+    kpi("", "Загрузка рейсов", `${booked.size}<small> / ${slots.length}</small>`, "рейсов с бронью"),
+    kpi(risks ? "bad" : "ok", "Критические риски", risks,
+        `секторов закрыто: ${closedNow} · конфликтов: ${conflicts}`),
+    kpi("neutral", "Стоимость резерва", metrics ? rub(metrics.reserve_cost_rub) : "—", "воздушный резерв"),
+  ].join("");
+}
+
+// ---------- правая аналитическая панель: рекомендация и её обоснование ----------
+function renderAnalytics() {
+  const key = BRANCH_KEY(S.state.branch);
+  const active = S.plan[key], other = S.plan[key === "closure" ? "baseline" : "closure"];
+  const sectors = (S.mapData.features || []).filter(f => f.properties.layer === "weather_sector").map(f => f.properties);
+  const label = r => (S.state.requests.find(x => x.id === r) || {}).label || r;
+  const mass = r => { const q = S.state.requests.find(x => x.id === r); return q ? ` · ${(q.mass_g / 1000).toFixed(1)} кг` : ""; };
+  const parts = [`<div class="card"><div class="card-title">Активный сценарий</div>
+      <div class="rec-title">${esc(S.state.branch_label)}</div>
+      <div class="ctx-row">Оценка на ${hhmm(S.plan.evaluated_at_utc)}Z · ревизия <span class="mono">${esc(S.plan.revision)}</span></div></div>`];
+  for (const p of active.proposals || []) {
+    const o = p.option, alt = (other.proposals || []).find(x => x.request_id === p.request_id);
+    const delta = o ? minutes(p.requested_by_utc, o.delivery_ready) : null;
+    const reasons = (active.notes || []).filter(n => n.includes(p.request_id) && !n.startsWith("Ветка"));
+    parts.push(`<div class="card"><div class="card-title"><span>Рекомендуемый маршрут</span>${o ? (delta >= 0 ? '<span class="status-chip chip-ok">в срок</span>' : '<span class="status-chip chip-warn">перенос срока</span>') : '<span class="status-chip chip-bad">нет рейса</span>'}</div>
+      <div class="rec-head"><div class="rec-title">${esc(p.request_id)} · ${esc(label(p.request_id))}</div></div>
+      <div class="ctx-row">${esc(mass(p.request_id).replace(" · ", ""))}</div>
+      ${o ? `<div class="rec-time">
+          <div><span>Вылет</span><b>${hhmm(o.departure)}Z</b></div>
+          <div class="${delta >= 0 ? "good" : "late"}"><span>Выдача</span><b>${hhmm(o.delivery_ready)}Z</b></div>
+          <div><span>Запрошено</span><b>${hhmm(p.requested_by_utc)}Z</b></div></div>
+        <div class="kv"><span class="k">Тип рейса</span><span>${o.kind === "reserve" ? "воздушный резерв" : "штатный рейс"} · ${esc(o.slot_id)}</span>
+          <span class="k">Маршрут / борт</span><span>${esc(o.route_id)} · ${esc(o.craft_id)}</span>
+          <span class="k">${delta >= 0 ? "Запас по сроку" : "Опоздание"}</span><span>${Math.abs(delta)} мин</span>
+          <span class="k">Стоимость резерва</span><span>${o.reserve_cost_rub ? rub(o.reserve_cost_rub) : "резерв не расходуется"}</span></div>
+        <div class="explain"><b>Почему выбран:</b> ${esc(o.explain)}${p.conflict_reason ? `<br>${esc(p.conflict_reason)}` : ""}</div>`
+        : `<div class="badbox">Подтверждённого варианта нет. ${esc(p.conflict_reason || "")}</div>`}
+      ${reasons.length ? reasons.map(n => `<div class="warnbox">${esc(n)}</div>`).join("") : ""}
+      ${alt ? `<div class="card-title" style="margin-top:12px"><span>Альтернатива: ${key === "closure" ? "штатный план" : "при закрытии сектора"}</span></div>
+        <div class="alt"><span>${alt.option ? `${alt.option.kind === "reserve" ? "резерв" : "штатный"} ${esc(alt.option.slot_id)}` : "нет рейса"}</span>
+        <span class="mono">${alt.option ? "выдача " + hhmm(alt.option.delivery_ready) + "Z" : "—"}</span></div>` : ""}
+    </div>`);
+  }
+  const risk = (active.weather_basis || []).map(w => {
+    const cls = w.risk >= 3 ? "chip-bad" : w.risk === 2 ? "chip-warn" : "chip-ok";
+    return `<div class="factor"><span class="status-chip ${cls}">риск ${w.risk}/3</span><span><b>${esc(w.sector)}</b> — ${esc(w.basis)}</span></div>`;
+  }).join("");
+  const closed = sectors.map(s => {
+    const confirmed = s.confirmed_closure === true, predicted = s.predicted_closure === true;
+    const cls = confirmed ? "chip-bad" : predicted ? "chip-warn" : "chip-ok";
+    const txt = confirmed ? "закрытие подтверждено" : predicted ? "прогноз закрытия — нужна сверка" : "ограничений нет";
+    return `<div class="factor"><span class="status-chip ${cls}">${txt}</span><span><b>${esc(s.id)}</b> · затронуты рейсы: ${esc((s.affected_routes || []).join(", ") || "—")}</span></div>`;
+  }).join("");
+  parts.push(`<div class="card"><div class="card-title">Факторы риска</div>${risk}${closed}
+    ${active.conflict ? '<div class="factor"><span class="status-chip chip-bad">конфликт</span><span>принятый срок под риском — требуется перенос</span></div>' : ""}
+    ${(S.plan.joint_feasibility || []).map(n => `<div class="factor"><span class="status-chip chip-dim">резерв</span><span>${esc(n)}</span></div>`).join("")}</div>`);
+  parts.push(`<div class="card"><div class="card-title">Энергозатраты и резерв заряда</div>
+    <div class="muted">Для кейса Т1 не рассчитываются в плане. Расчёт энергии, резерва и погоды по маршруту — на <a href="/rfmap">карте РФ</a>.</div></div>`);
+  el("analytics").innerHTML = parts.join("");
+}
+
+// ---------- временные окна и брони ----------
+function renderSlots() {
+  const slots = S.slots || [];
+  const books = S.state.bookings || [];
+  const rows = slots.map(s => `<tr><td class="mono">${esc(s.id)}</td><td>${esc(s.route_id)} · ${esc(s.craft_id)}</td>
+    <td>${hhmm(s.departure)}Z → ${hhmm(s.delivery_ready)}Z</td><td>${(s.capacity_g / 1000).toFixed(1)} кг</td>
+    <td>${s.role === "reserve" ? "резерв" : "штатный"}</td>
+    <td>${s.available ? '<span class="status-chip chip-ok">доступен</span>' : '<span class="status-chip chip-bad">недоступен</span>'}</td>
+    <td>${esc((s.reasons || []).join("; ") || "—")}</td></tr>`).join("");
+  const bk = books.map(b => `<tr><td class="mono">${esc(b.id)}</td><td>${esc(b.request_id)}</td><td>${esc(b.option?.slot_id || "—")}</td>
+    <td>${hhmm(b.accepted_deadline_utc)}Z</td><td>${b.status === "confirmed" ? '<span class="status-chip chip-ok">подтверждена</span>' : esc(b.status)}</td></tr>`).join("");
+  el("slots").innerHTML = `<div class="card"><div class="card-title">Временные окна рейсов</div>
+      <table><thead><tr><th>Рейс</th><th>Маршрут · борт</th><th>Вылет → выдача</th><th>Груз</th><th>Тип</th><th>Статус</th><th>Ограничения</th></tr></thead><tbody>${rows || '<tr><td colspan="7">Нет данных</td></tr>'}</tbody></table></div>
+    <div class="card"><div class="card-title">Бронирования</div>
+      <table><thead><tr><th>Бронь</th><th>Заявка</th><th>Рейс</th><th>Срок</th><th>Статус</th></tr></thead><tbody>${bk || '<tr><td colspan="5">Броней нет</td></tr>'}</tbody></table></div>`;
 }
 
 // ---------- dispatcher queue ----------
@@ -157,9 +281,16 @@ async function renderSupplier() {
     const evHtml = evs.map(e => `<li>${hhmm(e.at_utc)}Z — ${esc(e.message)}</li>`).join("");
     const proposed = (S.plan && S.plan.closure.proposals || []).find(p => p.request_id === r.id);
     const edit = location.pathname === "/supplier" && !det.accepted_deadline_utc
-      ? `<button type="button" data-edit="${esc(r.id)}">Изменить параметры</button>` : "";
+      ? `<button type="button" class="req-edit" data-edit="${esc(r.id)}">Изменить параметры</button>` : "";
+    const reached = { submitted: 1, proposed: 2, accepted: 3, rescheduled: 3, at_risk: 3, conflict: 3 }[r.status] || 1;
+    const stepCls = i => (i < reached ? "done" : i === reached ? (["at_risk", "conflict"].includes(r.status) ? "warn" : "done") : "");
+    const stepper = `<div class="stepper" aria-label="Ход выполнения заявки">
+      <span class="step ${stepCls(1)}"><span class="dot">${stepCls(1) ? "✓" : "1"}</span>Заявка создана</span><span class="bar"></span>
+      <span class="step ${stepCls(2)}"><span class="dot">${stepCls(2) ? "✓" : "2"}</span>Срок предложен</span><span class="bar"></span>
+      <span class="step ${stepCls(3)}"><span class="dot">${stepCls(3) === "warn" ? "!" : stepCls(3) ? "✓" : "3"}</span>Срок зафиксирован</span></div>`;
     cards.push(`<div class="card">${edit}
       <h3>${esc(r.label || r.id)} (${(r.mass_g / 1000).toFixed(1)} кг) ${chip(r.status)}</h3>
+      ${stepper}
       <div class="kv">
         <span class="k">Исходный запрос</span><span>выдача до ${hhmm(r.requested_by_utc)}Z</span>
         <span class="k">Готовность груза</span><span>${hhmm(r.ready_at_utc)}Z</span>
@@ -167,11 +298,12 @@ async function renderSupplier() {
         <span class="k">Принятый срок</span><span>${det.accepted_deadline_utc ? hhmm(det.accepted_deadline_utc) + "Z" : (proposed && proposed.option ? "ожидает фиксации" : "—")}</span>
       </div>
       ${proposed && proposed.option ? `<div class="explain">${esc(proposed.option.explain)}${proposed.conflict_reason ? `<br>Причина: ${esc(proposed.conflict_reason)}` : ""}</div>` : ""}
-      ${hist ? `<small>История:</small><ul class="mono">${hist}</ul>` : ""}
-      ${evHtml ? `<small>События кабинета:</small><ul class="mono">${evHtml}</ul>` : ""}
+      ${hist ? `<small>История:</small><ul class="timeline mono">${hist}</ul>` : ""}
+      ${evHtml ? `<small>События кабинета:</small><ul class="timeline mono">${evHtml}</ul>` : ""}
     </div>`);
   }
-  sp.innerHTML = `<div class="card"><small>Кабинет поставщика (локальная тестовая роль). Права проверяются на сервере: доступны только его заявки.</small></div>` + cards.join("");
+  sp.innerHTML = (IS_SUPPLIER ? `<div class="section-title">Мои заявки и отслеживание доставки</div>` : "") +
+    `<div class="card"><small>Кабинет поставщика (локальная тестовая роль). Права проверяются на сервере: доступны только его заявки.</small></div>` + cards.join("");
 }
 
 // ---------- layers ----------
@@ -213,7 +345,7 @@ function renderMap() {
   }
   // цвет маршрутов по состоянию
   if (map.getLayer("routeLines")) map.setPaintProperty("routeLines", "line-color",
-    ["case", ["get", "blocked"], "#e05656", "#37b26c"]);
+    ["case", ["get", "blocked"], "#c3283a", "#138a52"]);
 }
 
 function initMap() {
@@ -221,34 +353,53 @@ function initMap() {
     container: "map",
     style: { version: 8, sources: {},
       glyphs: location.origin + "/static/fonts/{fontstack}/{range}.pbf",  // локальные глифы Noto Sans (кириллица)
-      layers: [{ id: "bg", type: "background", paint: { "background-color": "#12202e" } }]},
+      layers: [{ id: "bg", type: "background", paint: { "background-color": "#dfe8f4" } }]},
     center: [37.72, 55.46], zoom: 10.2,
   });
   S.map = map;
+  const FONT = ["KlokanTech Noto Sans Regular"];
   map.on("load", () => {
     map.addSource("demo", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     map.addLayer({ id: "sectorFill", type: "fill", source: "demo",
       filter: ["==", ["get", "layer"], "weather_sector"],
-      paint: { "fill-color": ["case", ["get", "confirmed_closure"], "#e05656", ["get", "predicted_closure"], "#e2a33c", "#3a7ca5"],
-               "fill-opacity": 0.22 } });
+      paint: { "fill-color": ["case", ["get", "confirmed_closure"], "#c3283a", ["get", "predicted_closure"], "#e0a100", "#1c5df0"],
+               "fill-opacity": 0.2 } });
     map.addLayer({ id: "sectorLine", type: "line", source: "demo",
       filter: ["==", ["get", "layer"], "weather_sector"],
-      paint: { "line-color": "#7fb3d5", "line-width": 1.5, "line-dasharray": [2, 2] } });
+      paint: { "line-color": ["case", ["get", "confirmed_closure"], "#c3283a", ["get", "predicted_closure"], "#a96300", "#1c5df0"],
+               "line-width": 2, "line-dasharray": [2, 2] } });
+    map.addLayer({ id: "routeCasing", type: "line", source: "demo",
+      filter: ["==", ["get", "layer"], "route"],
+      paint: { "line-color": "#ffffff", "line-width": 8, "line-opacity": 0.9 } });
     map.addLayer({ id: "routeLines", type: "line", source: "demo",
       filter: ["==", ["get", "layer"], "route"],
-      paint: { "line-color": ["case", ["get", "blocked"], "#e05656", "#37b26c"], "line-width": 3.5 } });
+      paint: { "line-color": ["case", ["get", "blocked"], "#c3283a", "#138a52"], "line-width": 4 } });
+    map.addLayer({ id: "routeBlockedStripe", type: "line", source: "demo",
+      filter: ["all", ["==", ["get", "layer"], "route"], ["==", ["get", "blocked"], true]],
+      paint: { "line-color": "#ffffff", "line-width": 2, "line-dasharray": [2, 2] } });
+    map.addLayer({ id: "routeLabels", type: "symbol", source: "demo",
+      filter: ["==", ["get", "layer"], "route"],
+      layout: { "symbol-placement": "line-center", "text-field": ["get", "id"], "text-font": FONT, "text-size": 12 },
+      paint: { "text-color": "#0a1f44", "text-halo-color": "#ffffff", "text-halo-width": 2 } });
+    map.addLayer({ id: "sectorLabels", type: "symbol", source: "demo",
+      filter: ["==", ["get", "layer"], "weather_sector"],
+      layout: { "text-field": ["concat", "сектор ", ["get", "id"]], "text-font": FONT, "text-size": 13 },
+      paint: { "text-color": "#46567a", "text-halo-color": "#ffffff", "text-halo-width": 2 } });
     map.addLayer({ id: "windPts", type: "symbol", source: "demo",
       filter: ["==", ["get", "layer"], "wind"],
       layout: { "text-field": ["concat", "→ ", ["get", "ms"], " м/с"],
-                "text-font": ["KlokanTech Noto Sans Regular"],
-                "text-size": 12, "text-allow-overlap": true },
-      paint: { "text-color": "#b9d7f5" } });
+                "text-font": FONT,
+                "text-size": 13, "text-allow-overlap": true },
+      paint: { "text-color": "#0a1f44", "text-halo-color": "#ffffff", "text-halo-width": 2 } });
     map.addLayer({ id: "metarPts", type: "circle", source: "demo",
       filter: ["==", ["get", "layer"], "metar"],
-      paint: { "circle-radius": 6, "circle-color": "#4f9cf9", "circle-stroke-color": "#fff", "circle-stroke-width": 1.5 } });
+      paint: { "circle-radius": 7, "circle-color": "#1c5df0", "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
     const lg = document.createElement("div");
     lg.className = "legend";
-    lg.innerHTML = `<b>Слои</b><br>▲ сектор: синий — норма, янтарный — прогноз, красный — подтверждено<br>▬ маршрут: зелёный — доступен, красный — закрыт<br>● METAR (открытые данные, реальная география/время) · → ветер`;
+    lg.innerHTML = `<b>Слои карты</b><br>
+      <span style="color:#1c5df0">■</span> сектор в норме · <span style="color:#a96300">■</span> прогноз закрытия · <span style="color:#c3283a">■</span> закрытие подтверждено<br>
+      <span style="color:#138a52">━</span> маршрут доступен · <span style="color:#c3283a">╍</span> маршрут закрыт (пунктир)<br>
+      <span style="color:#1c5df0">●</span> METAR (открытые данные) · → ветер, м/с`;
     map.getContainer().appendChild(lg);
   });
 }
@@ -316,6 +467,7 @@ el("order").onsubmit = async event => {
   const form = event.currentTarget;
   const button = form.querySelector("button");
   button.disabled = true;
+  el("feedback").classList.remove("is-error");
   el("feedback").textContent = "Сохранение…";
   try {
     const {ready, due, ...data} = Object.fromEntries(new FormData(form));
@@ -334,7 +486,7 @@ el("order").onsubmit = async event => {
     el("feedback").textContent = id ? "Срок после перерасчёта при закрытии сектора: " +
       (result.proposals.closure?.option ? hhmm(result.proposals.closure.proposed_by_utc) + " UTC" : "нет доступного рейса")
       : "Создана заявка " + result.request.id;
-  } catch (error) { el("feedback").textContent = error.message; }
+  } catch (error) { fail(error); }
   finally { button.disabled = false; }
 };
 refreshAll().catch(fail);
