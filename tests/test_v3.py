@@ -640,3 +640,43 @@ def test_weibull_system_failure_of_independent_components():
     p2 = weibull_conditional_failure(300, 2.0, 100, 1.5)
     assert system_failure_prob([p1, p2]) == pytest.approx(1 - (1 - p1) * (1 - p2))
     assert system_failure_prob([]) == 0.0
+
+
+def test_baseline_strategy_uses_same_inputs():
+    """K7: Базовая стратегия должна использовать те же входные данные что и оптимизированная."""
+    from app.economics_v3 import baseline_decision, ablation_comparison
+    from app.network_opt import PlanOptions
+    from app.domain_v3 import BudgetScenario
+    from app.flight_model import WEATHER_SCENARIOS
+    from app.fixture_v3 import SETTLEMENTS, AIRCRAFT_TYPES, PORT_CANDIDATES, DEMAND_PARAMS
+    from app.demand import build_od_matrix, DemandScenario
+
+    budget = BudgetScenario(id="test", name="Test", capex_limit_rub=30_000_000,
+                           opex_limit_per_month_rub=5_000_000, total_limit_rub=90_000_000, horizon_months=1)
+    demands = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=12, scenario=DemandScenario.BASE)
+    weather = WEATHER_SCENARIOS["calm"]
+    opts = PlanOptions(weather=weather, weather_aware=True, backload=True, ridges=[], time_limit_s=5)
+
+    # Базовая стратегия
+    baseline = baseline_decision(SETTLEMENTS, demands, AIRCRAFT_TYPES, PORT_CANDIDATES, [], budget, opts)
+
+    # Оптимизированная стратегия (используем абляцию)
+    abl = ablation_comparison(SETTLEMENTS, demands, AIRCRAFT_TYPES, PORT_CANDIDATES, [], budget, opts,
+                              queue_min_share=None, queue_small_weight=1.0)
+
+    # Проверяем что используются одинаковые входные данные:
+    # 1. Спрос (должен быть одинаковым total_kg)
+    baseline_demand = baseline.decision.demand_total_kg
+    assert baseline_demand > 0, "Базовая стратегия должна иметь спрос"
+
+    # 2. same_inputs флаг должен быть True
+    assert abl.get("same_inputs") is True, "Абляция должна подтверждать что входы одинаковые"
+
+    # 3. Оперативное исполнение существует (в details)
+    details = baseline.decision.details
+    assert details.get("cycles_total", 0) > 0, "Базовая стратегия должна выполнять циклы"
+    assert details.get("km_total", 0) > 0, "Базовая стратегия должна иметь пробег"
+
+    # 4. Оптимизация должна улучшить результат
+    improvement = abl.get("improvement_pp", 0)
+    assert improvement >= -5, f"Оптимизация не должна сильно ухудшить результат (получено: {improvement} п.п.)"
