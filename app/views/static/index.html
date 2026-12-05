@@ -12,17 +12,17 @@
 </head>
 <body class="atlas-app">
 <div class="app">
+  <aside class="dispatch-rail" aria-label="Разделы платформы">
+    <strong class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="11"/><ellipse cx="20" cy="20" rx="19" ry="6" transform="rotate(-42 20 20)"/></svg>ЭРА-ГЛОНАСС</strong>
+    <div class="dispatch-links">
+      <a data-role="dispatcher" class="rail-link" data-path="/dispatcher" href="/dispatcher"><i aria-hidden="true">◎</i>Диспетчерская</a>
+      <a data-role="dispatcher" class="rail-link" data-path="/rfmap" href="/rfmap"><i aria-hidden="true">☁</i>Погода зоны</a>
+      <a data-role="dispatcher" class="rail-link" data-path="/strategy" href="/strategy"><i aria-hidden="true">▤</i>Стратегия</a>
+      <a class="rail-link" data-path="/supplier" href="/supplier"><i aria-hidden="true">◇</i>Поставщик</a>
+    </div>
+  </aside>
   <div class="shell">
-    <header class="demo-header">
-      <strong class="wordmark">ЭРА-ГЛОНАСС</strong>
-      <span id="pageTitle">Диспетчерская</span>
-      <details class="sections-menu"><summary>Разделы</summary><div>
-        <a data-role="dispatcher" class="rail-link" data-path="/dispatcher" href="/dispatcher">Диспетчерская</a>
-        <a data-role="dispatcher" class="rail-link" data-path="/rfmap" href="/rfmap">Погода зоны</a>
-        <a data-role="dispatcher" class="rail-link" data-path="/strategy" href="/strategy">Стратегия</a>
-        <a class="rail-link" data-path="/supplier" href="/supplier">Поставщик</a>
-      </div></details>
-    </header>
+    <header class="desk-header"><strong id="pageTitle">Диспетчерская</strong><span>Республика Саха (Якутия)</span></header>
     <p id="feedback" role="status"></p>
 
     <section id="pilot" aria-label="Зона доставки"></section>
