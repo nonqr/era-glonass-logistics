@@ -3,20 +3,21 @@
 <head>
 <meta charset="utf-8">
 <link rel="icon" href="data:,">
-<title>БАС АэроЛогистика — региональная логистика беспилотных систем</title>
+<title>ЭРА-ГЛОНАСС · Якутск — Нижний Бестях</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/static/vendor/maplibre-gl.css">
 <link rel="stylesheet" href="/static/design.css">
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/pilot.css">
 </head>
-<body>
+<body class="atlas-app">
 <div class="app">
   <aside class="rail" aria-label="Разделы платформы">
-    <div class="rail-brand"><div class="rail-mark">БАС</div><span>AeroLogistics</span></div>
+    <div class="rail-brand"><div class="rail-mark">ЭГ</div><span>ЭРА-ГЛОНАСС</span></div>
     <a class="rail-link" data-role="dispatcher" data-path="/dispatcher" href="/dispatcher">
       <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Диспетчер</a>
     <a class="rail-link" data-role="dispatcher" data-path="/rfmap" href="/rfmap">
-      <svg viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>Карта РФ</a>
+      <svg viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>Погода зоны</a>
     <a class="rail-link" data-role="dispatcher" data-path="/strategy" href="/strategy">
       <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Стратегия</a>
     <a class="rail-link" data-path="/supplier" href="/supplier">
@@ -28,9 +29,19 @@
     <header class="topbar">
       <div>
         <div class="page-title" id="pageTitle">Кабинет диспетчера</div>
-        <div class="page-sub" id="pageSub">Ситуационный центр · кейс Т1 «ЭРА-ГЛОНАСС»</div>
+        <div class="page-sub" id="pageSub">ЭРА-ГЛОНАСС</div>
       </div>
       <div class="spacer"></div>
+      <div class="top-chips">
+        <span class="sim-badge">ДЕМО · симуляция</span>
+        <span class="pill ok" id="sysStatus">Система: онлайн</span>
+        <span class="pill role info" id="rolePill">Роль: диспетчер</span>
+      </div>
+    </header>
+    <p id="feedback" role="status"></p>
+
+    <section id="pilot" aria-label="Зона доставки"></section>
+    <h2 class="ops-heading">Оперативный стенд · тестовое расписание</h2>
       <div class="controls">
         <label>Ветка:
           <select id="branch">
@@ -44,14 +55,6 @@
           <button id="setClock">Установить</button></label>
         <button id="reset">Сброс</button>
       </div>
-      <div class="top-chips">
-        <span class="sim-badge">ДЕМО · симуляция</span>
-        <span class="pill ok" id="sysStatus">Система: онлайн</span>
-        <span class="pill role info" id="rolePill">Роль: диспетчер</span>
-      </div>
-    </header>
-    <p id="feedback" role="status"></p>
-
     <div class="kpi-strip" id="kpis" aria-label="Ключевые показатели"></div>
 
     <main class="work">
@@ -74,7 +77,7 @@
       </form>
 
       <section class="center">
-        <section id="map"></section>
+
         <aside id="panel">
           <nav>
             <button class="tab active" data-tab="queue">Очередь диспетчера</button>
@@ -93,7 +96,7 @@
     </main>
   </div>
 </div>
-<script src="/static/vendor/maplibre-gl.js"></script>
+<script src="/static/pilot.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

@@ -21,23 +21,11 @@ const S = {
   weatherGrid: null,
 };
 
-// Опорная сетка городов РФ для погодного слоя
+// Опорные точки погоды для двух населённых пунктов, не координаты объектов.
+const ZONE_BOUNDS = [[129.55, 61.86], [130.08, 62.12]];
 const RF_GRID = [
-  {id:'moscow', label:'Москва', lat:55.75, lng:37.62},
-  {id:'spb', label:'Санкт-Петербург', lat:59.93, lng:30.31},
-  {id:'novosibirsk', label:'Новосибирск', lat:54.99, lng:82.90},
-  {id:'yekaterinburg', label:'Екатеринбург', lat:56.85, lng:60.61},
-  {id:'vladivostok', label:'Владивосток', lat:43.12, lng:131.89},
-  {id:'krasnoyarsk', label:'Красноярск', lat:56.01, lng:92.87},
-  {id:'chelyabinsk', label:'Челябинск', lat:55.16, lng:61.40},
-  {id:'kazan', label:'Казань', lat:55.78, lng:49.12},
-  {id:'sochi', label:'Сочи', lat:43.60, lng:39.73},
-  {id:'murmansk', label:'Мурманск', lat:68.97, lng:33.08},
-  {id:'khabarovsk', label:'Хабаровск', lat:48.50, lng:135.08},
-  {id:'omsk', label:'Омск', lat:54.98, lng:73.37},
-  {id:'ufa', label:'Уфа', lat:54.74, lng:55.97},
-  {id:'samara', label:'Самара', lat:53.20, lng:50.15},
-  {id:'rostov', label:'Ростов-на-Дону', lat:47.23, lng:39.72},
+  {id:'yakutsk', label:'Якутск', lat:62.03, lng:129.73},
+  {id:'bestyakh', label:'Нижний Бестях', lat:61.96, lng:129.91},
 ];
 
 const LEVEL_COLOR = {green:'#138a52', yellow:'#e0a100', orange:'#c2410c', red:'#c3283a', gray:'#74839f'};
@@ -70,13 +58,10 @@ async function initMap() {
         {id:'osm-bg', type:'raster', source:'osm', paint:{'raster-opacity':0.6}},
       ],
     },
-    center: [60.0, 60.0], zoom: 3.2,
-    maxBounds: [[-30, 35], [200, 85]],
+    center: [129.81, 61.99], zoom: 11, renderWorldCopies: false,
+    maxBounds: ZONE_BOUNDS,
   });
   S.map = map;
-  // Панель управления слева перекрывает карту: сдвигаем центр вида вправо, чтобы запад РФ (Москва) был виден
-  if (map.setPadding) map.setPadding({left: 360, top: 0, right: 0, bottom: 0});
-
   // Профили БАС не зависят от карты — грузим сразу, не дожидаясь события 'load'.
   const uasReady = loadUAS();
 
@@ -207,7 +192,7 @@ async function loadWeatherGrid() {
 // Рендеринг слоёв
 // =========================================================================
 function renderMETAR(obs) {
-  const features = obs.filter(o => o.lat && o.lng).map(o => ({
+  const features = obs.filter(o => o.lng >= ZONE_BOUNDS[0][0] && o.lng <= ZONE_BOUNDS[1][0] && o.lat >= ZONE_BOUNDS[0][1] && o.lat <= ZONE_BOUNDS[1][1]).map(o => ({
     type: 'Feature',
     geometry: {type: 'Point', coordinates: [o.lng, o.lat]},
     properties: {

@@ -69,7 +69,6 @@ async function refreshAll() {
     el("order").hidden = false;
     document.querySelector(".controls").hidden = true;
     document.querySelector("nav").hidden = true;
-    el("map").hidden = true;
     return renderSupplier();
   }
   const [state, mapData, slots] = await Promise.all([
@@ -83,7 +82,7 @@ async function refreshAll() {
   S.plan = plan;
   el("feedback").classList.remove("is-error");
   setSystemStatus(true);
-  renderQueue(); renderSupplier(); renderLayers(); renderMap();
+  renderQueue(); renderSupplier(); renderLayers();
   renderKpis(); renderAnalytics(); renderSlots();
 }
 
@@ -168,7 +167,7 @@ function renderAnalytics() {
     ${active.conflict ? '<div class="factor"><span class="status-chip chip-bad">конфликт</span><span>принятый срок под риском — требуется перенос</span></div>' : ""}
     ${(S.plan.joint_feasibility || []).map(n => `<div class="factor"><span class="status-chip chip-dim">резерв</span><span>${esc(n)}</span></div>`).join("")}</div>`);
   parts.push(`<div class="card"><div class="card-title">Энергозатраты и резерв заряда</div>
-    <div class="muted">Для кейса Т1 не рассчитываются в плане. Расчёт энергии, резерва и погоды по маршруту — на <a href="/rfmap">карте РФ</a>.</div></div>`);
+    <div class="muted">Для кейса Т1 не рассчитываются в плане. Расчёт энергии, резерва и погоды по маршруту — на <a href="/rfmap">карте пилотной зоны</a>.</div></div>`);
   el("analytics").innerHTML = parts.join("");
 }
 
@@ -326,112 +325,6 @@ function renderLayers() {
   if (!md.elevation_profiles) missing.push("профиль рельефа");
   const gaps = missing.length ? '<p role="status">Нет данных: ' + missing.join(", ") + '</p>' : "";
   sp.innerHTML = gaps + kp + elev + `<h3 style="margin-left:2px">Источники данных</h3>` + src;
-}
-
-// ---------- map ----------
-function renderMap() {
-  const md = S.mapData;
-  if (!S.map) initMap();
-  const map = S.map;
-  const fc = { type: "FeatureCollection", features: md.features };
-  if (map.getSource("demo")) map.getSource("demo").setData(fc); else map.once("load", () => map.getSource("demo").setData(fc));
-  if (!map._layerHooksInstalled) {
-    map.on("click", "sectorFill", e => showSectorPopup(e.features[0].properties, e.lngLat));
-    map.on("click", "routeLines", e => showRoutePopup(e.features[0].properties, e.lngLat));
-    map.on("click", "metarPts", e => showMetarPopup(e.features[0].properties, e.lngLat));
-    map.on("mouseenter", "routeLines", () => map.getCanvas().style.cursor = "pointer");
-    map.on("mouseleave", "routeLines", () => map.getCanvas().style.cursor = "");
-    map._layerHooksInstalled = true;
-  }
-  // цвет маршрутов по состоянию
-  if (map.getLayer("routeLines")) map.setPaintProperty("routeLines", "line-color",
-    ["case", ["get", "blocked"], "#c3283a", "#138a52"]);
-}
-
-function initMap() {
-  const map = new maplibregl.Map({
-    container: "map",
-    style: { version: 8, sources: {},
-      glyphs: location.origin + "/static/fonts/{fontstack}/{range}.pbf",  // локальные глифы Noto Sans (кириллица)
-      layers: [{ id: "bg", type: "background", paint: { "background-color": "#dfe8f4" } }]},
-    center: [37.72, 55.46], zoom: 10.2,
-  });
-  S.map = map;
-  const FONT = ["KlokanTech Noto Sans Regular"];
-  map.on("load", () => {
-    map.addSource("demo", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-    map.addLayer({ id: "sectorFill", type: "fill", source: "demo",
-      filter: ["==", ["get", "layer"], "weather_sector"],
-      paint: { "fill-color": ["case", ["get", "confirmed_closure"], "#c3283a", ["get", "predicted_closure"], "#e0a100", "#1c5df0"],
-               "fill-opacity": 0.2 } });
-    map.addLayer({ id: "sectorLine", type: "line", source: "demo",
-      filter: ["==", ["get", "layer"], "weather_sector"],
-      paint: { "line-color": ["case", ["get", "confirmed_closure"], "#c3283a", ["get", "predicted_closure"], "#a96300", "#1c5df0"],
-               "line-width": 2, "line-dasharray": [2, 2] } });
-    map.addLayer({ id: "routeCasing", type: "line", source: "demo",
-      filter: ["==", ["get", "layer"], "route"],
-      paint: { "line-color": "#ffffff", "line-width": 8, "line-opacity": 0.9 } });
-    map.addLayer({ id: "routeLines", type: "line", source: "demo",
-      filter: ["==", ["get", "layer"], "route"],
-      paint: { "line-color": ["case", ["get", "blocked"], "#c3283a", "#138a52"], "line-width": 4 } });
-    map.addLayer({ id: "routeBlockedStripe", type: "line", source: "demo",
-      filter: ["all", ["==", ["get", "layer"], "route"], ["==", ["get", "blocked"], true]],
-      paint: { "line-color": "#ffffff", "line-width": 2, "line-dasharray": [2, 2] } });
-    map.addLayer({ id: "routeLabels", type: "symbol", source: "demo",
-      filter: ["==", ["get", "layer"], "route"],
-      layout: { "symbol-placement": "line-center", "text-field": ["get", "id"], "text-font": FONT, "text-size": 12 },
-      paint: { "text-color": "#0a1f44", "text-halo-color": "#ffffff", "text-halo-width": 2 } });
-    map.addLayer({ id: "sectorLabels", type: "symbol", source: "demo",
-      filter: ["==", ["get", "layer"], "weather_sector"],
-      layout: { "text-field": ["concat", "сектор ", ["get", "id"]], "text-font": FONT, "text-size": 13 },
-      paint: { "text-color": "#46567a", "text-halo-color": "#ffffff", "text-halo-width": 2 } });
-    map.addLayer({ id: "windPts", type: "symbol", source: "demo",
-      filter: ["==", ["get", "layer"], "wind"],
-      layout: { "text-field": ["concat", "→ ", ["get", "ms"], " м/с"],
-                "text-font": FONT,
-                "text-size": 13, "text-allow-overlap": true },
-      paint: { "text-color": "#0a1f44", "text-halo-color": "#ffffff", "text-halo-width": 2 } });
-    map.addLayer({ id: "metarPts", type: "circle", source: "demo",
-      filter: ["==", ["get", "layer"], "metar"],
-      paint: { "circle-radius": 7, "circle-color": "#1c5df0", "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
-    const lg = document.createElement("div");
-    lg.className = "legend";
-    lg.innerHTML = `<b>Слои карты</b><br>
-      <span style="color:#1c5df0">■</span> сектор в норме · <span style="color:#a96300">■</span> прогноз закрытия · <span style="color:#c3283a">■</span> закрытие подтверждено<br>
-      <span style="color:#138a52">━</span> маршрут доступен · <span style="color:#c3283a">╍</span> маршрут закрыт (пунктир)<br>
-      <span style="color:#1c5df0">●</span> METAR (открытые данные) · → ветер, м/с`;
-    map.getContainer().appendChild(lg);
-  });
-}
-
-function showSectorPopup(p, lngLat) {
-  const html = `<b>${esc(p.name)}</b><br>
-    Статус: ${p.confirmed_closure === true || p.confirmed_closure === "true" ? "подтверждённое закрытие (операторское решение)" :
-      (p.predicted_closure === true || p.predicted_closure === "true" ? "прогноз закрытия — нужна сверка" : "нет ограничений")}<br>
-    Затронутые рейсы: ${esc(String(p.affected_routes))}<br>
-    Заявки: ${esc(String(p.affected_requests))}<br>
-    <small>Источник: ${esc(p.source)}</small>`;
-  new maplibregl.Popup().setLngLat(lngLat).setHTML(html).addTo(S.map);
-}
-
-function showRoutePopup(p, lngLat) {
-  const html = `<b>${esc(p.name)}</b><br>
-    ${esc(p.craft_id)} · ${esc(p.distance_km)} км · ${esc(p.duration_min)} мин<br>
-    Окно вылета: ${esc(p.window)}<br>
-    Секторы: ${esc(String(p.sectors))}<br>
-    ${p.blocked === true || p.blocked === "true" ? '<span style="color:#e05656">Закрыт: подтверждённое закрытие сектора</span>' : '<span style="color:#37b26c">Доступен</span>'}<br>
-    <small>Источник: ${esc(p.source)}</small>`;
-  new maplibregl.Popup().setLngLat(lngLat).setHTML(html).addTo(S.map);
-}
-
-function showMetarPopup(p, lngLat) {
-  const html = `<b>METAR ${esc(p.station)}</b> (${esc(p.name)})<br>
-    Время наблюдения: ${esc(p.obs_time_utc)}<br>
-    Ветер: ${esc(p.wind)} · видимость ${esc(String(p.visibility_m))} м · ${esc(p.wx || "—")}<br>
-    Качество: ${esc(p.quality)} · пропуски: ${esc(p.gaps || "нет")}<br>
-    <span class="mono">${esc(p.raw)}</span><br>
-    <small>Источник: ${esc(p.source)}</small>`;
-  new maplibregl.Popup().setLngLat(lngLat).setHTML(html).addTo(S.map);
 }
 
 // ---------- controls ----------

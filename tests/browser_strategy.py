@@ -35,7 +35,7 @@ async def run_strategy(target, url, password):
         cdp.login("dispatcher", password)
 
         # 1. Открыть стратегический кабинет
-        await cdp.open("/strategy", "document.readyState === 'complete' && !!document.getElementById('stratCanvas')")
+        await cdp.open("/strategy", "document.readyState === 'complete' && !!document.getElementById('portsResult')")
         print("Strategy page: loaded OK")
 
         # 2. Дождаться инициализации данных (порты и поселения)

@@ -112,7 +112,7 @@ async def browser_part(target, url, users, own):
             assert (alien["label"] or alien["id"]) not in page, (supplier, page[:300])
             assert await js("getComputedStyle(document.querySelector('#order')).display !== 'none'")  # форма заявки видна
             # диспетчерские элементы реально скрыты (а не только имеют атрибут hidden)
-            for selector in ("nav", ".controls", "#map"):
+            for selector in ("nav", ".controls", "#pilot"):
                 assert await js(f"getComputedStyle(document.querySelector('{selector}')).display === 'none'"), selector
             cdp.assert_clean(f"кабинет поставщика {supplier}")
         print("Кабинет поставщика SUP-1/SUP-2: только свои заявки, форма доступна, без вкладок диспетчера — OK")
@@ -120,14 +120,15 @@ async def browser_part(target, url, users, own):
         # 4. Кабинет диспетчера: очередь, план, слои и подписи карты (глифы)
         await cdp.login_as("dispatcher", users["dispatcher"])
         await cdp.open("/dispatcher")
-        await until("!!S.plan && !!S.mapData && !!S.map && S.map.isStyleLoaded()", 150, .2)
-        for layer in ("sectorFill", "sectorLine", "routeLines", "windPts", "metarPts"):
-            await until(f"!!S.map.getLayer('{layer}')", 50, .2)
-        assert await js("S.map.getStyle().glyphs.startsWith(location.origin + '/static/fonts/')")
-        assert await js("!!document.querySelector('.legend')")
-        await until("S.map.loaded() && S.map.queryRenderedFeatures({layers: ['windPts']}).length >= 1", 100, .2)
+        await until("!!S.plan && !!S.mapData && document.querySelectorAll('.pvz-pin').length === 4")
+        await js("document.querySelectorAll('[data-point]')[3].click()")
+        assert await js("document.querySelector('#point-address').textContent.includes('Магистральный')")
+        await js("document.querySelectorAll('[data-route]')[0].click()")
+        assert await js("document.querySelector('#ticket-margin').textContent.includes('44')")
+        await js("document.querySelectorAll('[data-route]')[1].click()")
+        assert await js("document.querySelector('#ticket-end').textContent === '14:17'")
         assert await js("getComputedStyle(document.querySelector('#order')).display === 'none'")   # формы поставщика у диспетчера нет
-        assert await js("['nav', '.controls', '#map'].every(s => getComputedStyle(document.querySelector(s)).display !== 'none')")
+        assert await js("['nav', '.controls', '#pilot'].every(s => getComputedStyle(document.querySelector(s)).display !== 'none')")
         assert await js("document.querySelectorAll('#queue .card').length >= 3")
         for tab in ("supplier", "layers", "queue"):
             await js(f"document.querySelector('[data-tab={tab}]').click()")
@@ -140,7 +141,7 @@ async def browser_part(target, url, users, own):
         print("Кабинет диспетчера: очередь, план, вкладки, слои карты и подписи ветра (кириллица) — OK")
 
         # 5. Стратегический кабинет открывается под диспетчером
-        await cdp.open("/strategy", "!!document.getElementById('stratCanvas')")
+        await cdp.open("/strategy", "!!document.getElementById('portsResult')")
         await until("typeof G !== 'undefined' && G.ports.length >= 3 && G.settlements.length >= 5", 100, .2)
         cdp.assert_clean("стратегический кабинет")
         print("Стратегический кабинет: порты и поселения загружены — OK")

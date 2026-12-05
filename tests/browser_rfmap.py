@@ -37,21 +37,21 @@ async def run_rfmap_scenario(target, url, password):
         await until("typeof S !== 'undefined' && S.metar !== null", 150)   # METAR: до 30 c
         metar_count = await js("(S.map.getSource('metar-src')?._data?.features || []).length")
         print("METAR features on map:", metar_count)
-        assert metar_count >= 5, f"METAR features: {metar_count}"
+        assert await js("S.map.getSource('metar-src')._data.features.every(f => S.map.getMaxBounds().contains(f.geometry.coordinates))")
 
         # 4. Ждём погодную сетку с оценками
-        await until("typeof S !== 'undefined' && S.weatherGrid && S.weatherGrid.length >= 10", 300)  # до 60 c
+        await until("typeof S !== 'undefined' && S.weatherGrid && S.weatherGrid.length === 2", 300)  # до 60 c
         await until("typeof S !== 'undefined' && S.weatherGrid && S.weatherGrid.some(g => g.assess !== null)", 300)
         grid = await js("S.weatherGrid.map(g => ({id: g.id, level: g.assess ? g.assess.level : 'null'}))")
         print("Weather grid:", grid[:5], "...")
         levels = [g["level"] for g in grid if g["level"] != "null"]
-        assert len(levels) >= 8, f"оценено точек: {len(levels)}"
+        assert len(levels) == 2, f"оценено точек: {len(levels)}"
 
         # 5. Проверяем, что на карте есть данные о зонах
         grid_features = await js(
             "(S.map.getSource('grid-src')?._data?.features || []).length")
         print("Grid features on map:", grid_features)
-        assert grid_features >= 10
+        assert grid_features == 2
 
         # 5a. Подложка OSM, глифы и русские названия: слои созданы, подписи реально отрисованы
         layers = await js("S.map.getStyle().layers.map(l => l.id)")
@@ -60,12 +60,12 @@ async def run_rfmap_scenario(target, url, password):
             assert layer in layers, f"нет слоя {layer}: {layers}"
         assert await js("S.map.getStyle().glyphs.startsWith(location.origin + '/static/fonts/')")
         await until("S.map.areTilesLoaded() && S.map.isStyleLoaded()", 150)
-        await until("S.map.queryRenderedFeatures({layers: ['grid-names']}).length >= 8", 150)
+        await until("S.map.queryRenderedFeatures({layers: ['grid-names']}).length >= 2", 150)
         names = await js("S.map.queryRenderedFeatures({layers: ['grid-names']}).map(f => f.properties.label)")
         print("Rendered city labels:", names)
         assert all(re.search("[А-Яа-яЁё]", n) for n in names), names
-        assert "Москва" in names and "Екатеринбург" in names, names
-        assert await js("S.map.queryRenderedFeatures({layers: ['grid-labels']}).length >= 5")
+        assert "Якутск" in names and "Нижний Бестях" in names, names
+        assert await js("S.map.queryRenderedFeatures({layers: ['grid-labels']}).length >= 2")
 
         # 5b. Переключатели слоёв действительно управляют слоями
         await js("(() => { const c = document.getElementById('lyrCities'); c.checked = false; c.dispatchEvent(new Event('change')); })()")
@@ -75,8 +75,8 @@ async def run_rfmap_scenario(target, url, password):
 
         # 6. Проверяем попап: отправляем событие клика на точку сетки (Москва)
         popup = await js("""(async () => {
-          const f = S.map.getSource('grid-src')._data.features.find(x => x.properties.id === 'moscow');
-          if (!f) return 'no-moscow';
+          const f = S.map.getSource('grid-src')._data.features.find(x => x.properties.id === 'yakutsk');
+          if (!f) return 'no-yakutsk';
           S.map.fire('click', {lngLat: {lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1]}, point: {x: 100, y: 100}, features: [f]});
           await new Promise(r => setTimeout(r, 200));
           return document.querySelector('.maplibregl-popup') ? 'popup-shown' : 'no-popup';
@@ -85,9 +85,9 @@ async def run_rfmap_scenario(target, url, password):
 
         # 7. Оценка точки А — напрямую через assessPoint (имитация клика)
         assess_result = await js("""(async () => {
-          S.ptA = [44.0, 56.3]; S.ptB = null; S.clickPhase = 1;
-          document.getElementById('ptA').textContent = '56.300, 44.000';
-          await assessPoint(56.3, 44.0, 'A');
+          S.ptA = [129.73, 62.03]; S.ptB = null; S.clickPhase = 1;
+          document.getElementById('ptA').textContent = '62.030, 129.730';
+          await assessPoint(62.03, 129.73, 'A');
           for (let i = 0; i < 5; i++) {
             const el = document.getElementById('pointResult');
             const t = el.textContent; const h = el.innerHTML;
@@ -101,8 +101,8 @@ async def run_rfmap_scenario(target, url, password):
 
         # 8. Точка Б + расчёт маршрута
         route_result = await js("""(async () => {
-          S.ptB = [44.1, 56.4]; S.clickPhase = 0;
-          document.getElementById('ptB').textContent = '56.400, 44.100';
+          S.ptB = [129.91, 61.96]; S.clickPhase = 0;
+          document.getElementById('ptB').textContent = '61.960, 129.910';
           updateRouteMarkers();
           document.getElementById('calcRoute').click();
           for (let i = 0; i < 60; i++) {

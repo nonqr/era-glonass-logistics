@@ -62,7 +62,7 @@ def test_glyph_ranges_are_valid_and_cover_cyrillic():
 
 
 def test_map_styles_use_local_glyphs_and_the_same_font():
-    for script in ("app.js", "rfmap.js"):
+    for script in ("rfmap.js",):
         source = (STATIC / script).read_text(encoding="utf-8")
         assert "/static/fonts/{fontstack}/{range}.pbf" in source, script
         assert FONT in source, script
