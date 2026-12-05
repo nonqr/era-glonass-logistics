@@ -64,6 +64,14 @@ async def scenario(target, url, users, db, missing):
             await until("location.pathname === " + json.dumps(path) + " && document.readyState==='complete'")
 
         await call("Network.enable")
+        await visit("dispatcher", "/dispatcher")
+        await js("document.querySelector('a[href=\"/arcticrisk/routes\"]').click()")
+        await until("location.pathname === '/arcticrisk/routes' && document.readyState === 'complete'")
+        await js("document.querySelector('#archive-options summary').click(); document.querySelector('#example').click()")
+        await js("document.querySelector('#calculate').click()")
+        await until("document.querySelector('#status').textContent === 'Расчёт готов.'")
+        assert await js("document.querySelector('#probability').textContent.includes('0,16')")
+        assert await js("document.querySelector('#gust').textContent === '4,5 м/с'")
         await visit("SUP-2", "/supplier")
         await until("!!document.querySelector('#order:not([hidden])') && S.clock.length>5")
         await js("""const f=document.querySelector('#order'); f.elements.label.value='Browser cargo';
@@ -114,7 +122,7 @@ async def scenario(target, url, users, db, missing):
         assert mass == 200 and deadline.endswith("10:00:00Z")
         await visit("SUP-2", "/supplier")
         await until("Array.from(document.querySelectorAll('#supplier .card')).some(e=>e.textContent.includes('Browser cargo') && e.textContent.includes('10:00Z') && e.textContent.includes('09:10Z'))")
-        print("Edge: supplier form, plan, closure, terrain, confirmation, SQLite and cabinet verified")
+        print("Edge: CatBoost route score, supplier form, plan, closure, terrain, confirmation and SQLite verified")
 
 
 def main():
@@ -128,7 +136,7 @@ def main():
         missing = "--missing-data" in sys.argv
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
         server = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.api:app", "--port", str(http)], env=env,
-                                  cwd=directory if missing else None)
+                                  cwd=directory if missing else None, stdout=subprocess.DEVNULL)
         try:
             wait_for_server(url)
             edge = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft/Edge/Application/msedge.exe"

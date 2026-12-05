@@ -18,6 +18,7 @@ main { flex: 1; display: flex; min-height: 0; }
 nav { display: flex; border-bottom: 1px solid var(--line); }
 .tab { flex: 1; background: none; border: none; padding: 10px; color: var(--dim); border-bottom: 2px solid transparent; }
 .tab.active { color: var(--text); border-bottom-color: var(--acc); }
+.nav-link { flex: 1; color: var(--acc); padding: 10px; text-align: center; }
 .tab-page { display: none; overflow-y: auto; flex: 1; padding: 12px; min-height: 0; }
 .tab-page.active { display: block; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; }

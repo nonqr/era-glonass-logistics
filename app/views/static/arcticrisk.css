@@ -56,6 +56,15 @@ meter::-webkit-meter-optimum-value { background: var(--tone); }
 meter::-moz-meter-bar { background: var(--tone); }
 .estimates { display: flex; flex-wrap: wrap; gap: .65rem 1.15rem; border-top: 1px solid var(--line); padding-top: .7rem; }
 .note { margin-top: .75rem; max-width: 60rem; }
+a { color: var(--accent); }
+.route-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; }
+.route-form .wide { grid-column: 1 / -1; }
+.route-form textarea { min-width: 0; width: 100%; background: var(--background); color: var(--text); border: 1px solid var(--line); border-radius: .4rem; padding: .55rem .75rem; font: inherit; resize: vertical; }
+.route-form summary { cursor: pointer; }
+.route-form details label { margin: .55rem 0; max-width: 24rem; }
+.route-form .secondary { background: transparent; color: var(--accent); }
+.route-warning { color: #ffd48d; margin: .5rem 0; }
+#result .forecast-source { margin-top: .7rem; }
 
 @media (max-width: 720px) {
   .form { grid-template-columns: 1fr 1fr; }
@@ -65,5 +74,6 @@ meter::-moz-meter-bar { background: var(--tone); }
 }
 @media (max-width: 420px) {
   .form { grid-template-columns: 1fr; }
+  .route-form { grid-template-columns: 1fr; }
   .route-details, .weather { gap: .6rem 1rem; }
 }

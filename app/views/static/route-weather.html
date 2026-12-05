@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Метеориск маршрута · ArcticRisk</title>
+  <link rel="stylesheet" href="/static/arcticrisk.css">
+  <script src="/static/route-weather.js" defer></script>
+</head>
+<body>
+  <header class="bar"><strong>ArcticRisk</strong><a href="/dispatcher">Кабинет диспетчера</a></header>
+  <main>
+    <section class="route" aria-labelledby="route-title">
+      <h1 id="route-title">Метеориск маршрута</h1>
+      <p>CatBoost оценивает вероятность сильных порывов, мороза или осадков у поверхности по прогнозу IFS.</p>
+    </section>
+    <section class="inputs">
+      <form id="route-form" class="route-form">
+        <label class="wide" for="waypoints">Точки маршрута
+          <textarea id="waypoints" rows="3" aria-describedby="coordinates-help" required placeholder="69.683296, 18.918900&#10;69.055801, 18.540400"></textarea>
+          <span id="coordinates-help">2–12 строк «широта, долгота». Широта 60–90° с. ш., длина до 1 200 км.</span>
+        </label>
+        <label for="departure">Вылет по UTC
+          <input id="departure" type="datetime-local" required>
+        </label>
+        <label for="speed">Путевая скорость, км/ч
+          <input id="speed" type="number" value="100" min="40" max="250" step="any" required>
+        </label>
+        <details class="wide" id="archive-options">
+          <summary>Архивный прогноз</summary>
+          <label for="decision">Момент решения по UTC
+            <input id="decision" type="datetime-local">
+            <span>Пустое поле использует текущий прогноз.</span>
+          </label>
+          <button id="example" class="secondary" type="button">Подставить Тромсё — Бардуфосс</button>
+        </details>
+        <button id="calculate" class="wide" type="submit">Рассчитать метеориск</button>
+      </form>
+      <p id="status" role="status" aria-live="polite"></p>
+    </section>
+    <section id="result" class="option" aria-labelledby="result-title" hidden>
+      <h2 id="result-title">Вероятность превышения погодных порогов</h2>
+      <strong class="risk-value" id="probability"></strong>
+      <meter id="probability-meter" min="0" max="1" aria-label="Вероятность превышения погодных порогов"></meter>
+      <p id="extrapolation" class="route-warning" hidden></p>
+      <dl class="estimates">
+        <div><dt id="gust-label">Максимальный порыв</dt><dd id="gust"></dd></div>
+        <div><dt id="temperature-label">Минимальная температура</dt><dd id="temperature"></dd></div>
+        <div><dt id="rain-label">Максимум осадков за час</dt><dd id="rain"></dd></div>
+      </dl>
+      <p id="forecast-source" class="forecast-source"></p>
+    </section>
+    <p class="note">Оценка относится к погоде на расчётных точках. Допуск к вылету и риск аварии требуют данных о борте, рельефе и условиях полёта.</p>
+    <p class="note">Прогноз <a href="https://open-meteo.com/en/docs/single-runs-api">Open-Meteo</a> на основе ECMWF IFS. Эталон обучения — <a href="https://cds.climate.copernicus.eu/datasets/reanalysis-era5-single-levels">Copernicus ERA5</a>.</p>
+  </main>
+</body>
+</html>
