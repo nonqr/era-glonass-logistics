@@ -3,6 +3,7 @@
 "use strict";
 
 const S = { branch: "closure_0810", clock: "08:05", plan: null, mapData: null, state: null, map: null };
+let planView = "closure";
 
 function el(id) { return document.getElementById(id); }
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
@@ -14,9 +15,11 @@ async function post(path, body) {
 
 // ---------- tabs ----------
 document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => {
-  document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
+  document.querySelectorAll(".tab").forEach(x => {
+    x.classList.toggle("active", x === b);
+    x.setAttribute("aria-pressed", String(x === b));
+  });
   document.querySelectorAll(".tab-page").forEach(x => x.classList.remove("active"));
-  b.classList.add("active");
   el(b.dataset.tab).classList.add("active");
 }));
 
@@ -37,9 +40,10 @@ async function refreshAll() {
   if (location.pathname === "/supplier") {
     document.querySelector('[data-tab="supplier"]')?.click();
     el("order").hidden = false;
-    document.querySelector(".controls").hidden = true;
+    el("pageTitle").textContent = "Кабинет поставщика";
+    el("dispatcherTools").hidden = true;
     document.querySelector("nav").hidden = true;
-    el("map").hidden = true;
+    el("mapPanel").hidden = true;
     return renderSupplier();
   }
   const [state, mapData] = await Promise.all([api("/api/demo/state"), api("/api/map/data")]);
@@ -49,11 +53,25 @@ async function refreshAll() {
   el("clock").value = S.clock.slice(11, 16);
   const plan = await post("/api/plan");
   S.plan = plan;
-  renderQueue(); renderSupplier(); renderLayers(); renderMap();
+  el("scenarioTime").textContent = hhmm(plan.evaluated_at_utc);
+  renderPlan(); renderLayers(); renderMap();
+  await renderSupplier();
+}
+
+function renderPlan() {
+  const metrics = S.plan.strategies[planView].ours;
+  el("total").textContent = metrics.requests;
+  el("onTime").textContent = metrics.requested_met + " / " + metrics.requests;
+  el("delay").innerHTML = esc(metrics.delay_min) + "<small>мин</small>";
+  el("cost").innerHTML = esc(metrics.reserve_cost_rub.toLocaleString("ru-RU")) + "<small>₽</small>";
+  document.querySelectorAll("[data-plan]").forEach(button => {
+    button.setAttribute("aria-pressed", String(button.dataset.plan === planView));
+  });
+  renderQueue();
 }
 
 // ---------- dispatcher queue ----------
-function proposalCard(p, ev) {
+function proposalCard(p) {
   const opt = p.option;
   const onTime = opt && opt.delivery_ready <= p.requested_by_utc;
   let box = "";
@@ -64,11 +82,11 @@ function proposalCard(p, ev) {
   } else {
     box = `<div class="warnbox">Запрошенный срок ${hhmm(p.requested_by_utc)}Z недостижим. Ближайший выполнимый: ${hhmm(opt.delivery_ready)}Z (${esc(opt.slot_id)}).<br>Причина: ${esc(p.conflict_reason || "закрытие сектора")}</div>`;
   }
-  const actions = opt ? `<div class="row">
-      <button class="btn-acc" onclick="acceptProposal('${esc(p.request_id)}')">Зафиксировать срок</button>
+  const actions = opt && planView === "closure" ? `<div class="row">
+      <button class="btn-acc" data-book="${esc(p.request_id)}">Зафиксировать срок</button>
     </div>` : "";
   return `<div class="card">
-    <h3>${esc(p.request_id)} → ${hhmm(p.proposed_by_utc)}Z ${onTime ? '<span class="status-chip chip-ok">в срок</span>' : '<span class="status-chip chip-warn">перенос</span>'}</h3>
+    <h3>${esc(p.request_id)} · ${opt ? hhmm(p.proposed_by_utc) + " UTC" : "без рейса"} ${opt ? (onTime ? '<span class="status-chip chip-ok">в срок</span>' : '<span class="status-chip chip-warn">перенос</span>') : '<span class="status-chip chip-bad">конфликт</span>'}</h3>
     <div class="kv">
       <span class="k">Запрос поставщика</span><span>выдача до ${hhmm(p.requested_by_utc)}Z (исходный, сохранён)</span>
     </div>
@@ -77,34 +95,35 @@ function proposalCard(p, ev) {
 }
 
 async function acceptProposal(rid) {
-  const res = await post(`/api/book/${rid}`, {});
+  const proposal = S.plan.closure.proposals.find(item => item.request_id === rid);
+  const res = await post("/api/book/" + encodeURIComponent(rid), {proposal, revision: S.plan.closure.revision});
   if (!res.ok) {
     alert("Фиксация отклонена (HTTP " + res.http_status + "): " + (res.reason || ""));
   } else if (res.replay) {
     console.info("Повтор запроса вернул прежний результат:", res.booking_id);
   }
-  refreshAll();
+  await refreshAll();
 }
 
 function renderQueue() {
   const q = el("queue");
   if (!S.plan) { q.innerHTML = "<p>Нет расчёта.</p>"; return; }
-  const sim = `<div class="card"><small>Операторские события, брони и эффект в демо — <b>симуляция</b>. Ревизия <span class="mono">${esc(S.plan.revision)}</span>, оценка на ${hhmm(S.plan.evaluated_at_utc)}Z, правила ${esc(S.plan.rules_version)}.</small></div>`;
-  const branchNote = `<div class="card"><h3>Ветка: ${esc(S.state.branch_label)}</h3></div>`;
+  const sim = `<details><summary>Параметры расчёта</summary>Симуляция · ${esc(S.state.branch_label)}<br>Ревизия ${esc(S.plan.revision)} · правила ${esc(S.plan.rules_version)}</details>`;
   const jf = (S.plan.joint_feasibility || []).map(n => `<div class="explain">Совместимость веток: ${esc(n)}</div>`).join("");
-  const cl = (S.plan.closure.proposals || []).map(p => proposalCard(p, S.plan.closure)).join("");
-  const notes = (S.plan.closure.notes || []).slice(1).map(n => `<div class="explain">${esc(n)}</div>`).join("");
+  const selected = S.plan[planView];
+  const cl = selected.proposals.map(proposalCard).join("") || "<p>Нет новых предложений.</p>";
+  const notes = (selected.notes || []).slice(1).map(n => `<div class="explain">${esc(n)}</div>`).join("");
   const strategies = S.plan.strategies ? Object.entries(S.plan.strategies).map(([branch, c]) => {
     const row = (label, m) => `<tr><td>${label}</td><td>${m.requested_met}/${m.requests}</td><td>${m.accepted_met}</td><td>${m.delay_min} мин</td><td>${m.reserve_cost_rub} ₽</td><td>${m.unserved.join(", ") || "—"}</td></tr>`;
     return `<div class="card"><h3>Сравнение стратегий: ${esc(branch === "baseline" ? "штатная" : "закрытие")}</h3>
-      <table class="mono"><tr><th>Стратегия</th><th>Исходные</th><th>Принятые</th><th>Задержка</th><th>Резерв</th><th>Без рейса</th></tr>
-      ${row("Планировщик", c.ours)}${row("Ближайший дедлайн → ранний рейс", c.reference)}</table></div>`;
+      <div class="table-scroll"><table><tr><th>Стратегия</th><th>Исходные</th><th>Принятые</th><th>Задержка</th><th>Резерв</th><th>Без рейса</th></tr>
+      ${row("Планировщик", c.ours)}${row("Ближайший дедлайн → ранний рейс", c.reference)}</table></div></div>`;
   }).join("") : "";
   const extra = `<div class="card"><h3>Что даст дополнительное воздушное окно?</h3>
-    <div class="row"><input id="extraTime" type="time" value="08:58">
+    <div class="row"><input id="extraTime" aria-label="Вылет дополнительного рейса, UTC" type="time" value="08:58">
     <button id="extraRun">Рассчитать на копии</button></div>
     <div id="extraResult"></div></div>`;
-  q.innerHTML = branchNote + sim + cl + jf + notes + strategies;
+  q.innerHTML = "<h2>План выдачи</h2>" + cl + jf + notes + sim + strategies;
   el("queue").insertAdjacentHTML("beforeend", extra);
   el("extraRun").onclick = () => runExtraWindow(el("extraTime").value);
 }
@@ -132,6 +151,7 @@ async function renderSupplier() {
   const st = await api("/api/requests");
   if (!st.ok) throw new Error(st.detail || "Кабинет недоступен");
   S.clock = st.clock;
+  el("scenarioTime").textContent = hhmm(st.clock);
   const reqs = st.requests || [];
   if (!reqs.length) { sp.innerHTML = "<p>Нет заявок поставщика.</p>"; return; }
   const cards = [];
@@ -156,7 +176,7 @@ async function renderSupplier() {
       ${evHtml ? `<small>События кабинета:</small><ul class="mono">${evHtml}</ul>` : ""}
     </div>`);
   }
-  sp.innerHTML = `<div class="card"><small>Кабинет поставщика (локальная тестовая роль). Права проверяются на сервере: доступны только его заявки.</small></div>` + cards.join("");
+  sp.innerHTML = `<h2>${location.pathname === "/supplier" ? "Мои заявки" : "Заявки поставщиков"}</h2>` + cards.join("");
 }
 
 // ---------- layers ----------
@@ -184,9 +204,29 @@ function renderLayers() {
 // ---------- map ----------
 function renderMap() {
   const md = S.mapData;
-  if (!S.map) initMap();
+  el("sectorStatus").textContent = md.features.filter(f => f.properties.layer === "weather_sector")
+    .map(({properties: p}) => p.id + " · " + (p.confirmed_closure ? "закрыт" : p.predicted_closure ? "прогноз закрытия" : "открыт")).join(", ") || "Погодный сектор";
+  if (!S.map) {
+    try { initMap(); }
+    catch {
+      const routes = md.features.filter(f => f.properties.layer === "route");
+      el("map").innerHTML = '<div class="map-fallback"><b>Карта недоступна в этом браузере</b><ul>' +
+        routes.map(({properties: p}) => `<li>${esc(p.name)} · ${p.blocked ? "закрыт" : "доступен"}</li>`).join("") + '</ul></div>';
+      return;
+    }
+  }
   const map = S.map;
-  const fc = { type: "FeatureCollection", features: md.features };
+  // MapLibre expects closed GeoJSON rings. Some snapshots omit the repeated vertex.
+  const features = md.features.map(feature => {
+    const geometry = feature.geometry;
+    if (geometry.type !== "Polygon") return feature;
+    const coordinates = geometry.coordinates.map(ring => {
+      if (!ring.length || ring[0].join(",") === ring[ring.length - 1].join(",")) return ring;
+      return [...ring, ring[0]];
+    });
+    return {...feature, geometry: {...geometry, coordinates}};
+  });
+  const fc = { type: "FeatureCollection", features };
   if (map.getSource("demo")) map.getSource("demo").setData(fc); else map.once("load", () => map.getSource("demo").setData(fc));
   if (!map._layerHooksInstalled) {
     map.on("click", "sectorFill", e => showSectorPopup(e.features[0].properties, e.lngLat));
@@ -196,19 +236,41 @@ function renderMap() {
     map.on("mouseleave", "routeLines", () => map.getCanvas().style.cursor = "");
     map._layerHooksInstalled = true;
   }
-  // цвет маршрутов по состоянию
-  if (map.getLayer("routeLines")) map.setPaintProperty("routeLines", "line-color",
-    ["case", ["get", "blocked"], "#e05656", "#37b26c"]);
+  for (const marker of S.labels || []) marker.remove();
+  S.labels = [];
+  const locations = new Map();
+  for (const {properties, geometry} of md.features) {
+    if (properties.layer === "route") {
+      const coordinates = geometry.coordinates;
+      locations.set(coordinates[0].join(","), {at: coordinates[0], label: "Отправление"});
+      const end = coordinates[coordinates.length - 1];
+      locations.set(end.join(","), {at: end, label: "Выдача"});
+    } else if (properties.layer === "wind") {
+      locations.set("wind-" + properties.sector, {at: geometry.coordinates, label: properties.sector + " · " + properties.deg + "° · " + properties.ms + " м/с"});
+    }
+  }
+  for (const {at, label} of locations.values()) {
+    const tag = document.createElement("span");
+    tag.className = "map-label";
+    tag.textContent = label;
+    S.labels.push(new maplibregl.Marker({element: tag, anchor: "bottom", offset: [0, -5]}).setLngLat(at).addTo(map));
+  }
 }
 
 function initMap() {
   const map = new maplibregl.Map({
     container: "map",
     style: { version: 8, sources: {}, layers: [
-      { id: "bg", type: "background", paint: { "background-color": "#12202e" } }]},
-    center: [37.72, 55.46], zoom: 10.2,
+      { id: "bg", type: "background", paint: { "background-color": "#112a40" } }]},
+    center: [37.72, 55.46], zoom: 9,
   });
   S.map = map;
+  map.addControl(new maplibregl.NavigationControl({showCompass: false}));
+  const bounds = new maplibregl.LngLatBounds();
+  for (const feature of S.mapData.features) {
+    if (feature.properties.layer === "route") feature.geometry.coordinates.forEach(point => bounds.extend(point));
+  }
+  if (!bounds.isEmpty()) map.fitBounds(bounds, {padding: 55, duration: 0, maxZoom: 12});
   map.on("load", () => {
     map.addSource("demo", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     map.addLayer({ id: "sectorFill", type: "fill", source: "demo",
@@ -220,19 +282,10 @@ function initMap() {
       paint: { "line-color": "#7fb3d5", "line-width": 1.5, "line-dasharray": [2, 2] } });
     map.addLayer({ id: "routeLines", type: "line", source: "demo",
       filter: ["==", ["get", "layer"], "route"],
-      paint: { "line-color": ["case", ["get", "blocked"], "#e05656", "#37b26c"], "line-width": 3.5 } });
-    map.addLayer({ id: "windPts", type: "symbol", source: "demo",
-      filter: ["==", ["get", "layer"], "wind"],
-      layout: { "text-field": ["concat", "→ ", ["get", "ms"], " м/с"],
-                "text-size": 12, "text-allow-overlap": true },
-      paint: { "text-color": "#b9d7f5" } });
+      paint: { "line-color": ["case", ["get", "blocked"], "#ff7780", "#55dec0"], "line-width": 4 } });
     map.addLayer({ id: "metarPts", type: "circle", source: "demo",
       filter: ["==", ["get", "layer"], "metar"],
       paint: { "circle-radius": 6, "circle-color": "#4f9cf9", "circle-stroke-color": "#fff", "circle-stroke-width": 1.5 } });
-    const lg = document.createElement("div");
-    lg.className = "legend";
-    lg.innerHTML = `<b>Слои</b><br>▲ сектор: синий — норма, янтарный — прогноз, красный — подтверждено<br>▬ маршрут: зелёный — доступен, красный — закрыт<br>● METAR (открытые данные, реальная география/время) · → ветер`;
-    map.getContainer().appendChild(lg);
   });
 }
 
@@ -267,11 +320,27 @@ function showMetarPopup(p, lngLat) {
 }
 
 // ---------- controls ----------
+document.querySelector(".plan-switch").addEventListener("click", event => {
+  const button = event.target.closest("[data-plan]");
+  if (!button || !S.plan) return;
+  planView = button.dataset.plan;
+  renderPlan();
+  document.querySelector('[data-tab="queue"]').click();
+});
+el("queue").addEventListener("click", async event => {
+  const button = event.target.closest("[data-book]");
+  if (!button) return;
+  button.disabled = true;
+  try { await acceptProposal(button.dataset.book); }
+  catch (error) { el("feedback").textContent = error.message; }
+  finally { button.disabled = false; }
+});
 el("branch").addEventListener("change", async e => {
   await post(`/api/demo/branch/${e.target.value}`);
   refreshAll();
 });
 el("setClock").addEventListener("click", async () => {
+  if (!el("clock").reportValidity()) return;
   await post(`/api/demo/clock/${el("clock").value}`);
   refreshAll();
 });
@@ -291,6 +360,7 @@ el("supplier").addEventListener("click", async event => {
   form.elements.ready.value = hhmm(req.ready_at_utc);
   form.elements.due.value = hhmm(req.requested_by_utc);
   form.dataset.edit = id;
+  el("formTitle").textContent = "Изменение заявки";
   form.querySelector("button").textContent = "Сохранить и пересчитать";
   form.elements.label.focus();
 });
@@ -312,6 +382,7 @@ el("order").onsubmit = async event => {
     if (!result.ok) throw new Error(result.detail || "Ошибка создания заявки");
     await renderSupplier();
     delete form.dataset.edit;
+    el("formTitle").textContent = "Новая заявка";
     button.textContent = "Создать заявку";
     form.reset();
     el("feedback").textContent = id ? "Срок после перерасчёта при закрытии сектора: " +

@@ -1,55 +1,76 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-<meta charset="utf-8">
-<title>BAS AeroLogistics MVP — кейс Т1 ЭРА-ГЛОНАСС</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/static/vendor/maplibre-gl.css">
-<link rel="stylesheet" href="/static/app.css">
+  <meta charset="utf-8">
+  <title>АэроЛогистика · Центр управления</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/static/vendor/maplibre-gl.css">
+  <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<header>
-  <div class="brand">
-    <strong>БАС АэроЛогистика · MVP</strong>
-    <span class="sim-badge">ДЕМО · симуляция</span>
-  </div>
-  <div class="controls">
-    <label>Ветка:
-      <select id="branch">
-        <option value="closure_0810">Закрытие S1 в 08:10</option>
-        <option value="closure_0836">Закрытие S1 в 08:36 (резерв не зафиксирован)</option>
-        <option value="all_closed">Все окна закрыты</option>
-        <option value="baseline_only">Штатная работа</option>
-      </select>
-    </label>
-    <label>Часы: <input id="clock" value="08:05" size="5">
-      <button id="setClock">Установить</button></label>
-    <button id="reset">Сброс</button>
-  </div>
-</header>
-<p id="feedback" role="status"></p>
-<form id="order" hidden>
-<label>Название груза <input name="label" required></label>
-<label>Масса, г <input name="mass_g" type="number" min="1" required></label>
-<label>Откуда <input name="pickup_site_id" value="P1" required></label>
-<label>Куда <input name="drop_site_id" value="D1" required></label>
-<label>Готовность UTC <input name="ready" type="time" value="08:05" required></label>
-<label>Выдача UTC <input name="due" type="time" value="09:20" required></label>
-<button>Создать заявку</button></form>
-<main>
-  <aside id="panel">
-    <nav>
-      <button class="tab active" data-tab="queue">Очередь диспетчера</button>
-      <button class="tab" data-tab="supplier">Кабинет поставщика</button>
-      <button class="tab" data-tab="layers">Слои и источники</button>
-    </nav>
-    <div id="queue" class="tab-page active"></div>
-    <div id="supplier" class="tab-page"></div>
-    <div id="layers" class="tab-page"></div>
-  </aside>
-  <section id="map"></section>
-</main>
-<script src="/static/vendor/maplibre-gl.js"></script>
-<script src="/static/app.js"></script>
+  <header class="masthead">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span>АэроЛогистика</div>
+    <span class="project-name">ЭРА-ГЛОНАСС</span><span class="demo">Демо · симуляция</span>
+  </header>
+  <main>
+    <div class="heading"><div><p class="eyebrow">Логистика БАС</p><h1 id="pageTitle">Центр диспетчеризации</h1></div>
+      <div class="timebox"><span>Время сценария</span><b id="scenarioTime">—</b><span>UTC</span></div>
+    </div>
+    <div id="feedback" role="status"></div>
+    <section id="dispatcherTools" aria-label="Параметры сценария">
+      <div class="controls">
+        <label>Сценарий <select id="branch">
+          <option value="closure_0810">Закрытие S1 в 08:10</option>
+          <option value="closure_0836">Закрытие S1 в 08:36</option>
+          <option value="all_closed">Все окна закрыты</option>
+          <option value="baseline_only">Штатная работа</option>
+        </select></label>
+        <label>Часы, UTC <input id="clock" type="time" value="08:05" required></label>
+        <button id="setClock">Применить время</button><button id="reset" class="quiet">Сбросить сценарий</button>
+      </div>
+      <div class="plan-switch" role="group" aria-label="Вариант плана">
+        <span>Сравнить планы</span>
+        <button data-plan="baseline" aria-pressed="false">Штатный</button>
+        <button data-plan="closure" aria-pressed="true">При закрытии сектора</button>
+      </div>
+      <section class="summary" aria-label="Показатели выбранного плана">
+        <div><span>Заявки в плане</span><strong id="total">—</strong></div>
+        <div><span>Выдача в срок</span><strong id="onTime">—</strong></div>
+        <div><span>Суммарная задержка</span><strong id="delay">—</strong></div>
+        <div><span>Стоимость резерва</span><strong id="cost">—</strong></div>
+      </section>
+    </section>
+    <div class="workspace">
+      <section id="mapPanel" class="surface" aria-labelledby="mapTitle">
+        <div class="section-heading"><div><p class="eyebrow">Воздушные коридоры</p><h2 id="mapTitle">Карта маршрутов</h2></div><span class="region">Московский регион</span></div>
+        <div class="map-frame"><div id="map" aria-label="Карта маршрутов и погодных секторов"></div><div class="map-grid"></div></div>
+        <div class="legend"><span><i class="line open"></i>Доступен</span><span><i class="line closed"></i>Закрыт</span><span><i class="square"></i><span id="sectorStatus">Погодный сектор</span></span><span><i class="point"></i>METAR</span></div>
+      </section>
+      <form id="order" class="surface" hidden>
+        <div class="section-heading"><h2 id="formTitle">Новая заявка</h2></div>
+        <div class="fields">
+          <label class="wide">Название груза<input name="label" required></label>
+          <label class="wide">Масса, г<input name="mass_g" type="number" min="1" required></label>
+          <label>Откуда<input name="pickup_site_id" value="P1" required></label>
+          <label>Куда<input name="drop_site_id" value="D1" required></label>
+          <label>Готовность, UTC<input name="ready" type="time" value="08:05" required></label>
+          <label>Выдача до, UTC<input name="due" type="time" value="09:20" required></label>
+          <button class="btn-acc wide">Создать заявку</button>
+        </div>
+      </form>
+      <section id="panel" class="surface">
+        <nav aria-label="Разделы диспетчера">
+          <button class="tab active" data-tab="queue" aria-pressed="true">Очередь</button>
+          <button class="tab" data-tab="supplier" aria-pressed="false">Заявки</button>
+          <button class="tab" data-tab="layers" aria-pressed="false">Источники</button>
+        </nav>
+        <div id="queue" class="tab-page active"></div>
+        <div id="supplier" class="tab-page"></div>
+        <div id="layers" class="tab-page"></div>
+      </section>
+    </div>
+  </main>
+  <script src="/static/vendor/maplibre-gl.js"></script>
+  <script src="/static/app.js"></script>
 </body>
 </html>
