@@ -116,6 +116,11 @@ def supplier_view(user: str = Depends(principal)):
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/rfmap")
+def rfmap_view(user: str = Depends(dispatcher)):
+    return FileResponse(STATIC_DIR / "rfmap.html")
+
+
 # --- Scenario control ---------------------------------------------------
 
 @app.post("/api/demo/reset", dependencies=[Depends(dispatcher)])
@@ -397,3 +402,380 @@ def api_slots():
                        "reasons": av.slot_statuses[s.id].reasons}
                       for s in snap.slots],
             "simulation": True}
+
+# ============================================================================
+# RF-карта: погода, оценка зон, энергетика (новые эндпоинты)
+# ============================================================================
+
+from app.weather import open_meteo_points, metar_network, describe_weather
+from app.assessment import assess_zone
+from app.energy import DEMO_UAS, route_energy
+import math
+
+
+def _bearing(lat1, lon1, lat2, lon2) -> float:
+    """Начальный азимут маршрута от точки 1 к точке 2, градусы."""
+    dlon = math.radians(lon2 - lon1)
+    lat1r, lat2r = math.radians(lat1), math.radians(lat2)
+    x = math.sin(dlon) * math.cos(lat2r)
+    y = math.cos(lat1r) * math.sin(lat2r) - math.sin(lat1r) * math.cos(lat2r) * math.cos(dlon)
+    return (math.degrees(math.atan2(x, y)) + 360) % 360
+
+
+def _haversine_m(lat1, lon1, lat2, lon2) -> float:
+    R = 6371000
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlam = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlam / 2) ** 2
+    return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+@app.get("/api/rf/weather", dependencies=[Depends(dispatcher)])
+def rf_weather(lat: float = Query(...), lng: float = Query(...)):
+    """Текущая погода и 48-часовой прогноз для одной точки (Open-Meteo).
+    Реальные данные, кеш 1 час."""
+    try:
+        result = open_meteo_points([(lat, lng)])
+    except Exception as exc:
+        raise HTTPException(503, f"Погодный сервис недоступен: {exc}") from exc
+    point = result["points"][0]
+    cur = point["current"]
+    code = cur.get("weather_code", 0)
+    desc, danger = describe_weather(code)
+    return {
+        "ok": True,
+        "lat": lat, "lng": lng,
+        "current": {**cur, "wx_description": desc, "wx_danger": danger},
+        "hourly": point["hourly"],
+        "elevation_m": point.get("elevation_m"),
+        "source": result["source"],
+        "cache": result["cache"],
+        "note": "реальные открытые данные Open-Meteo",
+    }
+
+
+@app.post("/api/rf/assess", dependencies=[Depends(dispatcher)])
+def rf_assess_point(body: dict):
+    """Оценить одну точку для конкретного БАС.
+    body: {lat, lng, uas_id, payload_kg, bearing_deg?}
+    Погода запрашивается в реальном времени.
+    """
+    lat = body.get("lat"); lng = body.get("lng")
+    uas_id = body.get("uas_id", "demo-quadcopter-3kg")
+    payload_kg = float(body.get("payload_kg", 0))
+    bearing = float(body.get("bearing_deg", 0))
+
+    if lat is None or lng is None:
+        raise HTTPException(422, "Укажите lat и lng")
+    uas = DEMO_UAS.get(uas_id)
+    if uas is None:
+        raise HTTPException(422, f"Неизвестный uas_id. Доступны: {list(DEMO_UAS)}")
+
+    weather_data = None
+    try:
+        result = open_meteo_points([(lat, lng)])
+        weather_data = result["points"][0]
+    except Exception:
+        pass
+
+    za = assess_zone(
+        uas=uas, payload_kg=payload_kg,
+        weather=weather_data,
+        bearing_deg=bearing,
+        wind_dir_deg=weather_data["current"].get("wind_direction_10m", 0) if weather_data else 0,
+    )
+    return {
+        "ok": True, "lat": lat, "lng": lng, "uas": uas.model,
+        "level": za.level, "score": za.score,
+        "hard_blocks": za.hard_blocks, "warnings": za.warnings,
+        "factors": za.factors, "data_quality": za.data_quality,
+        "data_gaps": za.data_gaps,
+        "note": "оценочные данные — не является официальным разрешением",
+        "simulation": "demo" in uas.model.lower(),
+    }
+
+
+@app.get("/api/rf/metar", dependencies=[Depends(dispatcher)])
+def rf_metar():
+    """METAR-наблюдения опорной сети аэродромов РФ. Реальные открытые данные."""
+    try:
+        data = metar_network()
+        return {"ok": True, **data}
+    except Exception as exc:
+        raise HTTPException(503, f"METAR недоступен: {exc}") from exc
+
+
+@app.get("/api/rf/uas-profiles", dependencies=[Depends(dispatcher)])
+def rf_uas_profiles():
+    """Справочник БАС-профилей."""
+    return {
+        "ok": True,
+        "profiles": [
+            {"id": k, "model": v.model, "battery_wh": v.battery_wh,
+             "cruise_mps": v.cruise_mps, "max_wind_mps": v.max_wind_mps,
+             "max_gust_mps": v.max_gust_mps, "temp_range_c": list(v.temp_range_c),
+             "max_range_m": v.max_range_m, "reserve_pct": v.reserve_pct,
+             "is_demo": "demo" in k}
+            for k, v in DEMO_UAS.items()
+        ],
+    }
+
+
+@app.post("/api/rf/route-energy", dependencies=[Depends(dispatcher)])
+def rf_route_energy(body: dict):
+    """Расчёт энергопотребления маршрута точка-точка.
+
+    body: {from_lat, from_lng, to_lat, to_lng, uas_id, payload_kg,
+           from_elevation_m?, to_elevation_m?}
+    Погодные условия берутся из текущего Open-Meteo в промежуточных точках.
+    """
+    from_lat = body.get("from_lat"); from_lng = body.get("from_lng")
+    to_lat = body.get("to_lat"); to_lng = body.get("to_lng")
+    uas_id = body.get("uas_id", "demo-quadcopter-3kg")
+    payload_kg = float(body.get("payload_kg", 0))
+    from_elev = float(body.get("from_elevation_m", 0))
+    to_elev = float(body.get("to_elevation_m", 0))
+
+    if any(x is None for x in (from_lat, from_lng, to_lat, to_lng)):
+        raise HTTPException(422, "Укажите from_lat, from_lng, to_lat, to_lng")
+    uas = DEMO_UAS.get(uas_id)
+    if uas is None:
+        raise HTTPException(422, f"Неизвестный uas_id. Доступны: {list(DEMO_UAS)}")
+
+    dist_m = _haversine_m(from_lat, from_lng, to_lat, to_lng)
+    bearing = _bearing(from_lat, from_lng, to_lat, to_lng)
+
+    # Погода в средней точке маршрута
+    mid_lat = (from_lat + to_lat) / 2
+    mid_lng = (from_lng + to_lng) / 2
+    weather_mid = None
+    try:
+        r = open_meteo_points([(mid_lat, mid_lng)])
+        weather_mid = r["points"][0]["current"]
+    except Exception:
+        pass
+
+    temp_c = weather_mid.get("temperature_2m", 10) if weather_mid else 10
+    wind_mps = weather_mid.get("wind_speed_10m", 0) if weather_mid else 0
+    wind_dir = weather_mid.get("wind_direction_10m", 0) if weather_mid else 0
+    pressure = weather_mid.get("pressure_msl", 1013.25) if weather_mid else 1013.25
+
+    re = route_energy(
+        profile=uas, payload_kg=payload_kg,
+        legs_params=[{
+            "dist_m": dist_m,
+            "elev_gain_m": max(0, to_elev - from_elev),
+            "wind_mps": wind_mps, "wind_dir": wind_dir,
+            "bearing": bearing, "temp_c": temp_c, "pressure_hpa": pressure,
+        }],
+    )
+
+    return {
+        "ok": True,
+        "uas": uas.model, "payload_kg": payload_kg,
+        "distance_m": round(dist_m), "bearing_deg": round(bearing),
+        "flight_time_min": round(re.total_time_sec / 60, 1),
+        "energy_wh": round(re.total_energy_wh, 1),
+        "battery_wh": uas.battery_wh,
+        "usable_wh": round(re.usable_wh, 1),
+        "battery_at_arrival_pct": round(re.battery_at_arrival_pct, 1),
+        "can_complete": re.can_complete,
+        "warnings": re.warnings,
+        "weather_source": "Open-Meteo" if weather_mid else "данные недоступны",
+        "uncertainty_note": re.uncertainty_note,
+        "simulation": "demo" in uas.model.lower(),
+    }
+
+
+# =============================================================================
+# V3.0 — Стратегический оптимизатор и кабинет заказчика
+# =============================================================================
+
+from app.fixture_v3 import (
+    TERRITORY, SETTLEMENTS, PORT_CANDIDATES, AIRCRAFT_TYPES, BUDGET_SCENARIOS,
+    DEMAND_PARAMS, EXISTING_FLEET, AIRCRAFT_BY_ID, PORT_BY_ID, BUDGET_BY_ID,
+    WEIBULL_PARAMS,
+)
+from app.demand import build_od_matrix, aggregate_demand, haversine_km
+from app.domain_v3 import DemandScenario, SolverStatus
+from app.network_opt import optimize_network, build_reachability, can_reach
+from app.economics_v3 import ablation_comparison, compute_kpi, baseline_decision
+from app.domain_v3 import weibull_conditional_failure, system_failure_prob
+
+
+@app.get("/strategy")
+def strategy_view(user: str = Depends(dispatcher)):
+    return FileResponse(STATIC_DIR / "strategy.html")
+
+
+@app.get("/api/v3/territory")
+def v3_territory(user: str = Depends(dispatcher)):
+    return {
+        "territory": TERRITORY.model_dump(),
+        "settlements": [s.model_dump() for s in SETTLEMENTS],
+    }
+
+
+@app.get("/api/v3/ports")
+def v3_ports(user: str = Depends(dispatcher)):
+    return {"ports": [p.model_dump() for p in PORT_CANDIDATES]}
+
+
+@app.get("/api/v3/aircraft-types")
+def v3_aircraft_types(user: str = Depends(dispatcher)):
+    return {"types": [a.model_dump() for a in AIRCRAFT_TYPES]}
+
+
+@app.get("/api/v3/budgets")
+def v3_budgets(user: str = Depends(dispatcher)):
+    return {"budgets": [b.model_dump() for b in BUDGET_SCENARIOS]}
+
+
+@app.get("/api/v3/demands")
+def v3_demands(
+    month: int = Query(7, ge=1, le=12),
+    scenario: str = Query("base"),
+    user: str = Depends(dispatcher),
+):
+    try:
+        sc = DemandScenario(scenario)
+    except ValueError:
+        raise HTTPException(400, f"Неизвестный сценарий: {scenario}")
+    fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=month, scenario=sc)
+    agg = aggregate_demand(fc)
+    return {
+        "month": month,
+        "scenario": scenario,
+        "total_kg": agg["total_kg"],
+        "by_destination": agg["by_destination"],
+        "by_category": agg["by_category"],
+        "forecasts": [f.model_dump() for f in fc[:50]],  # первые 50 для UI
+        "total_od_pairs": len(fc),
+    }
+
+
+@app.post("/api/v3/optimize")
+def v3_optimize(
+    body: dict,
+    user: str = Depends(dispatcher),
+):
+    """POST: {"budget_id": "budget-mid", "month": 7, "scenario": "base"}"""
+    budget_id = body.get("budget_id", "budget-mid")
+    month = int(body.get("month", 7))
+    scenario_str = body.get("scenario", "base")
+    if budget_id not in BUDGET_BY_ID:
+        raise HTTPException(400, f"Неизвестный бюджет: {budget_id}")
+    try:
+        sc = DemandScenario(scenario_str)
+    except ValueError:
+        raise HTTPException(400, f"Неизвестный сценарий: {scenario_str}")
+
+    budget = BUDGET_BY_ID[budget_id]
+    fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=month, scenario=sc)
+    decision = optimize_network(
+        "sakhalin-south", budget, PORT_CANDIDATES, AIRCRAFT_TYPES,
+        SETTLEMENTS, fc, EXISTING_FLEET,
+    )
+    kpi = compute_kpi(decision, PORT_CANDIDATES, AIRCRAFT_TYPES, SETTLEMENTS, fc)
+    # Дополняем данными портов
+    ports_detail = []
+    for pid in decision.selected_port_ids:
+        p = PORT_BY_ID.get(pid)
+        if p:
+            fleet = decision.fleet_plan.get(pid, {})
+            ports_detail.append({
+                "id": p.id,
+                "name": p.name,
+                "settlement_id": p.settlement_id,
+                "lat": p.lat,
+                "lng": p.lng,
+                "power": p.power_220v.value,
+                "can_charge": p.can_charge,
+                "fleet": fleet,
+            })
+    return {
+        "budget": budget.model_dump(),
+        "decision": decision.model_dump(),
+        "ports_detail": ports_detail,
+        "kpi": kpi.model_dump(),
+        "settlements": [s.model_dump() for s in SETTLEMENTS],
+        "note": "preview — не создаёт брони, не утверждает закупки.",
+    }
+
+
+@app.get("/api/v3/ablation")
+def v3_ablation(
+    budget_id: str = Query("budget-mid"),
+    month: int = Query(7, ge=1, le=12),
+    scenario: str = Query("base"),
+    user: str = Depends(dispatcher),
+):
+    if budget_id not in BUDGET_BY_ID:
+        raise HTTPException(400, f"Неизвестный бюджет: {budget_id}")
+    try:
+        sc = DemandScenario(scenario)
+    except ValueError:
+        raise HTTPException(400, f"Неизвестный сценарий: {scenario}")
+    fc = build_od_matrix(SETTLEMENTS, DEMAND_PARAMS, month=month, scenario=sc)
+    result = ablation_comparison(SETTLEMENTS, fc, AIRCRAFT_TYPES, PORT_CANDIDATES,
+                                  EXISTING_FLEET, BUDGET_BY_ID[budget_id], month)
+    return result
+
+
+@app.get("/api/v3/reachability")
+def v3_reachability(
+    port_id: str = Query(...),
+    type_id: str = Query(...),
+    user: str = Depends(dispatcher),
+):
+    port = PORT_BY_ID.get(port_id)
+    if not port:
+        raise HTTPException(404, "Порт не найден")
+    atype = AIRCRAFT_BY_ID.get(type_id)
+    if not atype:
+        raise HTTPException(404, "Тип БАС не найден")
+    result = []
+    for sett in SETTLEMENTS:
+        ok, reason = can_reach(port, sett, atype)
+        dist = haversine_km(port.lat, port.lng, sett.lat, sett.lng)
+        result.append({
+            "settlement_id": sett.id,
+            "settlement_name": sett.name,
+            "distance_km": round(dist, 2),
+            "reachable": ok,
+            "reason": reason if not ok else "достижимо",
+        })
+    return {"port_id": port_id, "type_id": type_id, "settlements": result}
+
+
+@app.post("/api/v3/reliability")
+def v3_reliability(body: dict, user: str = Depends(dispatcher)):
+    """POST: {"components": [{"eta": 500, "beta": 2.5, "hours": 185, "delta": 1.5}]}"""
+    components = body.get("components", [])
+    if not components:
+        raise HTTPException(400, "Не указаны компоненты")
+    probs = []
+    details = []
+    for c in components:
+        try:
+            p = weibull_conditional_failure(
+                float(c["eta"]), float(c["beta"]),
+                float(c.get("hours", 0)), float(c.get("delta", 1.0))
+            )
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, f"Ошибка параметров: {e}")
+        probs.append(p)
+        details.append({
+            "component": c.get("component", "?"),
+            "p_fail": round(p, 6),
+            "eta": c["eta"], "beta": c["beta"],
+            "hours": c.get("hours", 0), "delta": c.get("delta", 1.0),
+            "note": "Сценарный расчёт; не реальная статистика.",
+        })
+    p_sys = system_failure_prob(probs)
+    return {
+        "components": details,
+        "p_system_fail": round(p_sys, 6),
+        "note": "Допущение: независимость отказов компонентов.",
+    }

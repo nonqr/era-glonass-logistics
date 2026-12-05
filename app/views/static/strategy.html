@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BAS — Стратегический кабинет заказчика</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',system-ui,sans-serif;background:#0f1117;color:#e2e8f0;min-height:100vh}
+header{background:#1a1f2e;border-bottom:1px solid #2d3748;padding:12px 20px;display:flex;align-items:center;gap:16px}
+header h1{font-size:1.1rem;font-weight:600;color:#90cdf4}
+header .sub{font-size:.8rem;color:#718096}
+header nav a{color:#90cdf4;text-decoration:none;font-size:.85rem;padding:4px 10px;border-radius:4px;background:#2d3748;margin-left:8px}
+header nav a:hover{background:#3d4f6e}
+.layout{display:flex;height:calc(100vh - 52px)}
+.sidebar{width:280px;background:#161b27;border-right:1px solid #2d3748;overflow-y:auto;padding:12px;flex-shrink:0}
+.main{flex:1;overflow-y:auto;padding:16px 20px}
+h2{font-size:.95rem;font-weight:600;color:#90cdf4;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em}
+.card{background:#1a1f2e;border:1px solid #2d3748;border-radius:8px;padding:12px;margin-bottom:12px}
+label{font-size:.8rem;color:#a0aec0;display:block;margin-bottom:3px}
+select,input[type=range]{width:100%;background:#0f1117;color:#e2e8f0;border:1px solid #2d3748;border-radius:4px;padding:4px 8px;font-size:.85rem}
+input[type=range]{padding:4px 0;accent-color:#4299e1;cursor:pointer}
+.badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:.75rem;font-weight:600}
+.badge-pass{background:#22543d;color:#9ae6b4}
+.badge-fail{background:#742a2a;color:#feb2b2}
+.badge-unknown{background:#3d3f4c;color:#a0aec0}
+.badge-candidate{background:#2d3748;color:#90cdf4}
+.badge-green{background:#1c4532;color:#9ae6b4}
+.badge-red{background:#742a2a;color:#feb2b2}
+.badge-yellow{background:#5c3c00;color:#fbd38d}
+#map{width:100%;height:360px;border-radius:8px;border:1px solid #2d3748;position:relative;overflow:hidden;background:#0d1117}
+.canvas-wrap{position:absolute;inset:0}
+canvas{width:100%;height:100%}
+.map-legend{position:absolute;bottom:8px;left:8px;background:rgba(15,17,23,.85);border:1px solid #2d3748;border-radius:6px;padding:8px;font-size:.72rem;line-height:1.6}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:middle}
+table{width:100%;border-collapse:collapse;font-size:.82rem}
+th{background:#2d3748;padding:6px 10px;text-align:left;font-weight:600;color:#a0aec0;font-size:.75rem;text-transform:uppercase}
+td{padding:6px 10px;border-bottom:1px solid #2d3748}
+tr:last-child td{border-bottom:none}
+.kpi-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+.kpi-box{background:#0f1117;border:1px solid #2d3748;border-radius:6px;padding:10px}
+.kpi-val{font-size:1.4rem;font-weight:700;color:#90cdf4}
+.kpi-label{font-size:.72rem;color:#718096;margin-top:3px}
+.kpi-unit{font-size:.75rem;color:#a0aec0}
+.ablation-bar{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.bar-wrap{flex:1;background:#2d3748;border-radius:3px;height:12px;overflow:hidden}
+.bar-fill{height:100%;border-radius:3px;background:#4299e1;transition:width .4s}
+.info-row{font-size:.78rem;color:#718096;margin-top:4px}
+button.btn{background:#2b6cb0;color:#fff;border:none;border-radius:5px;padding:7px 16px;cursor:pointer;font-size:.85rem;width:100%;margin-top:6px}
+button.btn:hover{background:#3182ce}
+button.btn:disabled{background:#2d3748;color:#4a5568;cursor:not-allowed}
+.spinner{display:inline-block;width:14px;height:14px;border:2px solid #4299e1;border-radius:50%;border-top-color:transparent;animation:spin .6s linear infinite;vertical-align:middle;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.exc-table td:first-child{color:#fc8181;font-weight:600}
+.note-box{background:#1e2d3d;border-left:3px solid #3182ce;padding:8px 12px;font-size:.78rem;color:#a0aec0;border-radius:0 4px 4px 0;margin-top:8px}
+.tabs{display:flex;gap:4px;margin-bottom:10px;border-bottom:1px solid #2d3748}
+.tab{padding:6px 14px;cursor:pointer;font-size:.82rem;color:#718096;border-bottom:2px solid transparent}
+.tab.active{color:#90cdf4;border-bottom-color:#4299e1}
+.tab-content{display:none}
+.tab-content.active{display:block}
+</style>
+</head>
+<body>
+<header>
+  <h1>🗺 BAS — Стратегический кабинет</h1>
+  <span class="sub">Проектирование сети дронопортов · Сахалинский кластер (синтетика)</span>
+  <nav style="margin-left:auto">
+    <a href="/dispatcher">Диспетчер</a>
+    <a href="/rfmap">Карта РФ</a>
+  </nav>
+</header>
+<div class="layout">
+<aside class="sidebar">
+  <div class="card">
+    <h2>Параметры расчёта</h2>
+    <div style="margin-bottom:8px">
+      <label>Бюджетный сценарий</label>
+      <select id="budgetSel">
+        <option value="budget-low">Минимальный (5 млн ₽)</option>
+        <option value="budget-mid" selected>Базовый (12 млн ₽)</option>
+        <option value="budget-high">Расширенный (25 млн ₽)</option>
+      </select>
+    </div>
+    <div style="margin-bottom:8px">
+      <label>Сценарий спроса</label>
+      <select id="demandSel">
+        <option value="low">Пессимистичный</option>
+        <option value="base" selected>Базовый</option>
+        <option value="high">Оптимистичный</option>
+      </select>
+    </div>
+    <div style="margin-bottom:8px">
+      <label>Месяц планирования</label>
+      <select id="monthSel">
+        <option value="1">Январь</option><option value="2">Февраль</option>
+        <option value="3">Март</option><option value="4">Апрель</option>
+        <option value="5">Май</option><option value="6">Июнь</option>
+        <option value="7" selected>Июль</option><option value="8">Август</option>
+        <option value="9">Сентябрь</option><option value="10">Октябрь</option>
+        <option value="11">Ноябрь</option><option value="12">Декабрь</option>
+      </select>
+    </div>
+    <button class="btn" id="optimizeBtn" onclick="runOptimize()">▶ Запустить оптимизатор</button>
+    <div id="optimStatus" style="font-size:.78rem;color:#718096;margin-top:6px"></div>
+  </div>
+
+  <div class="card">
+    <h2>Кандидаты портов</h2>
+    <div id="portList" style="font-size:.8rem"></div>
+  </div>
+
+  <div class="card">
+    <h2>Типы БАС</h2>
+    <div id="uasTypes" style="font-size:.8rem"></div>
+  </div>
+</aside>
+
+<main class="main">
+  <div class="tabs">
+    <div class="tab active" onclick="switchTab('overview')">Обзор</div>
+    <div class="tab" onclick="switchTab('demand')">Спрос</div>
+    <div class="tab" onclick="switchTab('ablation')">Сравнение стратегий</div>
+    <div class="tab" onclick="switchTab('reliability')">Надёжность</div>
+  </div>
+
+  <!-- OVERVIEW -->
+  <div class="tab-content active" id="tab-overview">
+    <div id="kpiGrid" class="kpi-grid">
+      <div class="kpi-box"><div class="kpi-val" id="kpi-served">—</div><div class="kpi-label">Доля удовлетворённого спроса</div><div class="kpi-unit" id="kpi-served-abs"></div></div>
+      <div class="kpi-box"><div class="kpi-val" id="kpi-cover-pop">—</div><div class="kpi-label">Покрытие населения</div><div class="kpi-unit" id="kpi-cover-sett"></div></div>
+      <div class="kpi-box"><div class="kpi-val" id="kpi-tkm">—</div><div class="kpi-label">Полезный грузооборот</div><div class="kpi-unit">т·км (по d_ref)</div></div>
+      <div class="kpi-box"><div class="kpi-val" id="kpi-capex">—</div><div class="kpi-label">CAPEX</div><div class="kpi-unit" id="kpi-opex">OPEX/мес: —</div></div>
+      <div class="kpi-box"><div class="kpi-val" id="kpi-cpkg">—</div><div class="kpi-label">₽/кг</div><div class="kpi-unit" id="kpi-cptkm">₽/т·км: —</div></div>
+      <div class="kpi-box"><div class="kpi-val" id="kpi-status">—</div><div class="kpi-label">Статус решения</div><div class="kpi-unit" id="kpi-ms"></div></div>
+    </div>
+
+    <div id="map">
+      <canvas id="stratCanvas"></canvas>
+      <div class="map-legend">
+        <div><span class="dot" style="background:#4299e1"></span>Выбранный порт</div>
+        <div><span class="dot" style="background:#2d3748"></span>Кандидат (не выбран)</div>
+        <div><span class="dot" style="background:#9ae6b4"></span>Поселение (доступно)</div>
+        <div><span class="dot" style="background:#fc8181"></span>Поселение (недоступно)</div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2>Выбранные порты и парк</h2>
+      <div id="portsResult">Запустите оптимизатор</div>
+    </div>
+
+    <div class="card" id="exclCard" style="display:none">
+      <h2>Исключённые кандидаты</h2>
+      <table><thead><tr><th>Порт</th><th>Причина</th></tr></thead>
+      <tbody id="exclTable"></tbody></table>
+    </div>
+  </div>
+
+  <!-- DEMAND -->
+  <div class="tab-content" id="tab-demand">
+    <div class="card">
+      <h2>Прогноз спроса</h2>
+      <div id="demandSummary" style="font-size:.85rem;color:#a0aec0;margin-bottom:12px">
+        Нажмите «Запустить оптимизатор» для загрузки данных
+      </div>
+      <table id="demandTable">
+        <thead><tr><th>Поселение</th><th>Население</th><th>Спрос (кг/мес)</th><th>Удалённое</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="note-box">
+        Спрос — синтетическая модель на основе q (кг/жителя/мес) × сезонность × сценарий.
+        При наличии реального журнала заявок q пересчитывается по фактическим данным.
+      </div>
+    </div>
+  </div>
+
+  <!-- ABLATION -->
+  <div class="tab-content" id="tab-ablation">
+    <div class="card">
+      <h2>Сравнение уровней оптимизации</h2>
+      <p style="font-size:.78rem;color:#718096;margin-bottom:12px">Все уровни считаются на одних входах (спрос, бюджет, парк). Проценты не суммируются.</p>
+      <div id="ablationChart"></div>
+      <table id="ablationTable" style="margin-top:12px">
+        <thead><tr><th>Уровень</th><th>Описание</th><th>Порты</th><th>Борта</th><th>Спрос %</th><th>CAPEX ₽</th><th>₽/кг</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="note-box">
+      Контрольный иллюстративный сценарий (V3.0 §9): базовая стратегия vs полная оптимизация.
+      Затраты и метрики вычисляются программой.
+    </div>
+  </div>
+
+  <!-- RELIABILITY -->
+  <div class="tab-content" id="tab-reliability">
+    <div class="card">
+      <h2>Параметрическая надёжность (Вейбулл)</h2>
+      <p style="font-size:.78rem;color:#718096;margin-bottom:10px">Сценарные параметры; реальная калибровка требует данных эксплуатации.</p>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px">
+        <div>
+          <label>η (характеристический ресурс, ч)</label>
+          <input type="number" id="reliEta" value="500" min="1" style="width:100%">
+        </div>
+        <div>
+          <label>β (параметр формы)</label>
+          <input type="number" id="reliBeta" value="2.5" min="0.1" step="0.1" style="width:100%">
+        </div>
+        <div>
+          <label>Текущая наработка (ч)</label>
+          <input type="number" id="reliHours" value="185" min="0" style="width:100%">
+        </div>
+        <div>
+          <label>Длительность рейса (ч)</label>
+          <input type="number" id="reliDelta" value="1.5" min="0.01" step="0.1" style="width:100%">
+        </div>
+      </div>
+      <button class="btn" onclick="calcReliability()">Рассчитать p_fail</button>
+      <div id="reliResult" style="margin-top:10px;font-size:.85rem"></div>
+    </div>
+    <div class="card">
+      <h2>Демо-борта из парка</h2>
+      <table id="fleetTable">
+        <thead><tr><th>Борт</th><th>Тип</th><th>SoC %</th><th>SoH %</th><th>Наработка ч</th><th>Статус</th></tr></thead>
+        <tbody id="fleetBody"></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+</div>
+
+<script>
+var G = {
+  ports: [], settlements: [], types: [], budgets: [],
+  decision: null, kpi: null, ablation: null,
+};
+
+async function init() {
+  const [ports, types, budgets, terr] = await Promise.all([
+    fetch('/api/v3/ports', {credentials:'include'}).then(r=>r.json()),
+    fetch('/api/v3/aircraft-types', {credentials:'include'}).then(r=>r.json()),
+    fetch('/api/v3/budgets', {credentials:'include'}).then(r=>r.json()),
+    fetch('/api/v3/territory', {credentials:'include'}).then(r=>r.json()),
+  ]);
+  G.ports = ports.ports || [];
+  G.types = types.types || [];
+  G.budgets = budgets.budgets || [];
+  G.settlements = terr.settlements || [];
+  renderPortList();
+  renderUASTypes();
+  renderFleetTable();
+  drawMap();
+}
+
+function renderPortList() {
+  const el = document.getElementById('portList');
+  el.innerHTML = G.ports.map(p => {
+    const pw = p.power_220v === 'PASS' ? 'badge-pass' : p.power_220v === 'FAIL' ? 'badge-fail' : 'badge-unknown';
+    return `<div style="margin-bottom:6px;padding:6px;background:#0f1117;border-radius:4px">
+      <div style="font-weight:600;font-size:.82rem">${p.name}</div>
+      <div style="color:#718096;font-size:.75rem">${p.settlement_id}</div>
+      <span class="badge ${pw}">${p.power_220v}</span>
+      ${p.can_charge ? '<span class="badge badge-green" style="margin-left:4px">⚡ зарядка</span>' : ''}
+      ${!p.can_charge ? '<span class="badge badge-yellow" style="margin-left:4px">📦 выдача</span>' : ''}
+    </div>`;
+  }).join('');
+}
+
+function renderUASTypes() {
+  const el = document.getElementById('uasTypes');
+  const cls = {small:'badge-green', medium:'badge-yellow', large:'badge-red'};
+  el.innerHTML = G.types.map(t => `
+    <div style="margin-bottom:4px">
+      <span class="badge ${cls[t.uas_class] || 'badge-candidate'}">${t.uas_class}</span>
+      <span style="margin-left:6px">${t.name.replace(' (синтетический)','')}</span>
+      <div style="font-size:.73rem;color:#718096">полезная нагрузка ≤${t.max_payload_kg}кг · ${t.max_range_m/1000}км · ${t.unit_capex_rub.toLocaleString('ru')}₽</div>
+    </div>
+  `).join('');
+}
+
+function renderFleetTable() {
+  fetch('/api/v3/territory', {credentials:'include'}).then(() => {});
+  const body = document.getElementById('fleetBody');
+  // Static fixture data for existing fleet
+  const fleet = [
+    {id:'asset-s1', type:'uas-small-5kg', soc:100, soh:92, hours:185, status:'available'},
+    {id:'asset-s2', type:'uas-small-5kg', soc:100, soh:85, hours:310, status:'available'},
+  ];
+  body.innerHTML = fleet.map(a => {
+    const sc = a.soh >= 90 ? 'badge-green' : a.soh >= 75 ? 'badge-yellow' : 'badge-red';
+    return `<tr><td>${a.id}</td><td>${a.type}</td><td>${a.soc}%</td>
+      <td><span class="badge ${sc}">${a.soh}%</span></td><td>${a.hours}</td>
+      <td><span class="badge badge-green">${a.status}</span></td></tr>`;
+  }).join('');
+}
+
+async function runOptimize() {
+  const btn = document.getElementById('optimizeBtn');
+  const status = document.getElementById('optimStatus');
+  btn.disabled = true;
+  status.innerHTML = '<span class="spinner"></span>Вычисление...';
+
+  const budget_id = document.getElementById('budgetSel').value;
+  const scenario = document.getElementById('demandSel').value;
+  const month = parseInt(document.getElementById('monthSel').value);
+
+  try {
+    const [optRes, ablRes, demRes] = await Promise.all([
+      fetch('/api/v3/optimize', {
+        method:'POST', credentials:'include',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({budget_id, scenario, month}),
+      }).then(r=>r.json()),
+      fetch(`/api/v3/ablation?budget_id=${budget_id}&scenario=${scenario}&month=${month}`,
+        {credentials:'include'}).then(r=>r.json()),
+      fetch(`/api/v3/demands?month=${month}&scenario=${scenario}`,
+        {credentials:'include'}).then(r=>r.json()),
+    ]);
+
+    G.decision = optRes.decision;
+    G.kpi = optRes.kpi;
+    G.ablation = ablRes;
+    G.demandData = demRes;
+
+    renderKPI(optRes);
+    renderPortsResult(optRes);
+    drawMap(optRes);
+    renderAblation(ablRes);
+    renderDemand(demRes, optRes);
+    status.innerHTML = `✓ Готово за ${optRes.decision.runtime_ms}мс`;
+  } catch(e) {
+    status.innerHTML = `✗ Ошибка: ${e.message}`;
+  }
+  btn.disabled = false;
+}
+
+function renderKPI(optRes) {
+  const d = optRes.decision, k = optRes.kpi;
+  const pct = d.demand_total_kg > 0 ? (d.demand_satisfied_kg/d.demand_total_kg*100).toFixed(1) : '—';
+  document.getElementById('kpi-served').textContent = pct + '%';
+  document.getElementById('kpi-served-abs').textContent =
+    `${Math.round(d.demand_satisfied_kg)} / ${Math.round(d.demand_total_kg)} кг/мес`;
+  document.getElementById('kpi-cover-pop').textContent = d.coverage_pct.toFixed(1) + '%';
+  document.getElementById('kpi-cover-sett').textContent =
+    `Поселений: ${d.coverage_settlements_pct.toFixed(1)}%`;
+  document.getElementById('kpi-tkm').textContent = d.tkm_ref ? d.tkm_ref.toFixed(1) : '—';
+  document.getElementById('kpi-capex').textContent =
+    Math.round(d.total_capex_rub/1000) + ' тыс. ₽';
+  document.getElementById('kpi-opex').textContent =
+    'OPEX/мес: ' + Math.round(d.total_opex_per_month_rub/1000) + ' тыс. ₽';
+  document.getElementById('kpi-cpkg').textContent =
+    d.cost_per_kg_rub ? Math.round(d.cost_per_kg_rub) + ' ₽' : '—';
+  document.getElementById('kpi-cptkm').textContent =
+    d.cost_per_tkm_rub ? '₽/т·км: ' + Math.round(d.cost_per_tkm_rub).toLocaleString('ru') : '';
+  document.getElementById('kpi-status').textContent = d.solver_status;
+  document.getElementById('kpi-ms').textContent = d.runtime_ms + 'мс · ' + d.selected_port_ids.length + ' порт(а)';
+}
+
+function renderPortsResult(optRes) {
+  const d = optRes.decision;
+  const pd = optRes.ports_detail || [];
+  const el = document.getElementById('portsResult');
+  if (!pd.length) { el.innerHTML = 'Нет выбранных портов'; return; }
+  el.innerHTML = `<table><thead><tr><th>Порт</th><th>Поселение</th><th>Питание</th><th>Парк</th></tr></thead><tbody>` +
+    pd.map(p => {
+      const pw = p.power==='PASS'?'badge-pass':p.power==='FAIL'?'badge-fail':'badge-unknown';
+      const fleet = Object.entries(p.fleet||{}).map(([t,n]) => `${n}×${t.replace('uas-','')}`).join(', ');
+      return `<tr><td><b>${p.name||p.id}</b></td><td>${p.settlement_id}</td>
+        <td><span class="badge ${pw}">${p.power}</span></td><td>${fleet||'—'}</td></tr>`;
+    }).join('') + `</tbody></table>`;
+
+  // Исключённые кандидаты
+  const exc = d.excluded_candidates || {};
+  if (Object.keys(exc).length > 0) {
+    document.getElementById('exclCard').style.display = '';
+    document.getElementById('exclTable').innerHTML = Object.entries(exc).map(
+      ([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`
+    ).join('');
+  }
+
+  // Объяснения
+  if (d.explanations && d.explanations.length) {
+    el.innerHTML += `<div class="note-box" style="margin-top:8px">${d.explanations.join('<br>')}</div>`;
+  }
+}
+
+function renderAblation(abl) {
+  const tbody = document.getElementById('ablationTable').querySelector('tbody');
+  const chart = document.getElementById('ablationChart');
+  const maxPct = Math.max(...(abl.levels||[]).map(l => l.served_pct));
+  chart.innerHTML = (abl.levels||[]).map(l => {
+    const w = maxPct > 0 ? (l.served_pct/maxPct*100).toFixed(1) : 0;
+    return `<div class="ablation-bar">
+      <div style="width:120px;font-size:.75rem;color:#a0aec0;text-align:right;padding-right:6px">${l.level}</div>
+      <div class="bar-wrap"><div class="bar-fill" style="width:${w}%"></div></div>
+      <div style="width:50px;font-size:.78rem;color:#90cdf4">${l.served_pct}%</div>
+    </div>`;
+  }).join('');
+  tbody.innerHTML = (abl.levels||[]).map(l => {
+    const isBase = l.level === 'baseline';
+    return `<tr ${isBase?'style="color:#a0aec0"':''}>
+      <td><b>${l.level}</b></td>
+      <td style="font-size:.75rem">${l.description}</td>
+      <td>${l.ports}</td><td>${l.assets}</td>
+      <td>${l.served_pct}%</td>
+      <td>${(l.total_cash_rub/1000).toFixed(0)}K</td>
+      <td>${l.cost_per_kg_rub ? Math.round(l.cost_per_kg_rub) : '—'}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderDemand(dem, optRes) {
+  const el = document.getElementById('demandSummary');
+  el.textContent = `Спрос: ${dem.total_kg} кг/мес, ${dem.total_od_pairs} OD-пар, сценарий: ${dem.scenario}`;
+  const tbody = document.getElementById('demandTable').querySelector('tbody');
+  const byDest = dem.by_destination || {};
+  const covered = new Set((optRes.decision.selected_port_ids.length > 0 ?
+    optRes.settlements : []).filter(s =>
+      !optRes.decision.uncovered_settlements.includes(s.id)).map(s => s.id));
+  const settlements = optRes.settlements || [];
+  tbody.innerHTML = settlements.map(s => {
+    const dkg = (byDest[s.id] || 0).toFixed(1);
+    const isCov = !optRes.decision.uncovered_settlements.includes(s.id);
+    return `<tr>
+      <td><span class="dot" style="background:${isCov?'#9ae6b4':'#fc8181'}"></span>${s.name}</td>
+      <td>${s.population.toLocaleString('ru')}</td>
+      <td>${dkg}</td>
+      <td>${s.remote ? '⚠ да' : '—'}</td>
+    </tr>`;
+  }).join('');
+}
+
+// --- Canvas map ---
+function drawMap(optRes) {
+  const canvas = document.getElementById('stratCanvas');
+  const container = document.getElementById('map');
+  canvas.width = container.offsetWidth;
+  canvas.height = container.offsetHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const all = [...G.settlements, ...G.ports];
+  if (!all.length) return;
+
+  const lats = all.map(x => x.lat), lngs = all.map(x => x.lng);
+  const minLat = Math.min(...lats) - 0.05, maxLat = Math.max(...lats) + 0.05;
+  const minLng = Math.min(...lngs) - 0.08, maxLng = Math.max(...lngs) + 0.08;
+  const W = canvas.width, H = canvas.height;
+  const pad = 30;
+
+  function proj(lat, lng) {
+    const x = pad + (lng - minLng) / (maxLng - minLng) * (W - 2*pad);
+    const y = H - pad - (lat - minLat) / (maxLat - minLat) * (H - 2*pad);
+    return [x, y];
+  }
+
+  const selectedPorts = new Set(optRes ? optRes.decision.selected_port_ids : []);
+  const uncovered = new Set(optRes ? optRes.decision.uncovered_settlements : []);
+
+  // Draw coverage circles for selected ports
+  if (optRes) {
+    for (const pd of (optRes.ports_detail || [])) {
+      const [px, py] = proj(pd.lat, pd.lng);
+      // Radius ~ 48km in degrees / map scale
+      const rLng = 48 / 111.0;
+      const [ex, ] = proj(pd.lat, pd.lng + rLng);
+      const r = Math.abs(ex - px);
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI*2);
+      ctx.fillStyle = 'rgba(66,153,225,0.06)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(66,153,225,0.25)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+
+  // Draw settlements
+  for (const s of G.settlements) {
+    const [x, y] = proj(s.lat, s.lng);
+    const r = Math.max(5, Math.min(18, Math.sqrt(s.population / 300)));
+    const isCov = !uncovered.has(s.id);
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2);
+    ctx.fillStyle = isCov ? 'rgba(154,230,180,0.6)' : 'rgba(252,129,129,0.6)';
+    ctx.fill();
+    ctx.strokeStyle = isCov ? '#68d391' : '#fc8181';
+    ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = '#e2e8f0'; ctx.font = '10px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(s.name.length > 12 ? s.name.slice(0,10)+'…' : s.name, x, y - r - 3);
+    ctx.fillStyle = '#a0aec0'; ctx.font = '9px sans-serif';
+    ctx.fillText(s.population.toLocaleString('ru'), x, y + r + 10);
+  }
+
+  // Draw ports
+  for (const p of G.ports) {
+    const [x, y] = proj(p.lat, p.lng);
+    const sel = selectedPorts.has(p.id);
+    const color = p.power_220v === 'FAIL' ? '#fc8181' : sel ? '#4299e1' : '#718096';
+    ctx.beginPath();
+    ctx.rect(x - 8, y - 8, 16, 16);
+    ctx.fillStyle = sel ? 'rgba(66,153,225,0.8)' : 'rgba(45,55,72,0.8)';
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 9px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('P', x, y + 3);
+  }
+}
+
+function switchTab(id) {
+  document.querySelectorAll('.tab').forEach((t, i) => {
+    const ids = ['overview','demand','ablation','reliability'];
+    t.classList.toggle('active', ids[i] === id);
+  });
+  document.querySelectorAll('.tab-content').forEach(c =>
+    c.classList.toggle('active', c.id === 'tab-' + id));
+}
+
+async function calcReliability() {
+  const eta = parseFloat(document.getElementById('reliEta').value);
+  const beta = parseFloat(document.getElementById('reliBeta').value);
+  const hours = parseFloat(document.getElementById('reliHours').value);
+  const delta = parseFloat(document.getElementById('reliDelta').value);
+  const res = await fetch('/api/v3/reliability', {
+    method:'POST', credentials:'include',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({components:[{component:'battery',eta,beta,hours,delta}]}),
+  }).then(r=>r.json());
+  const p = res.p_system_fail;
+  const pct = (p*100).toFixed(4);
+  const col = p < 0.01 ? '#9ae6b4' : p < 0.05 ? '#fbd38d' : '#fc8181';
+  document.getElementById('reliResult').innerHTML = `
+    <div style="padding:10px;background:#0f1117;border-radius:6px;border:1px solid #2d3748">
+      <div style="font-size:1.1rem;font-weight:700;color:${col}">p_fail = ${pct}%</div>
+      <div style="color:#718096;font-size:.78rem;margin-top:4px">
+        η=${eta} ч, β=${beta}, наработка=${hours} ч, рейс=${delta} ч
+        <br>β>1: риск растёт с возрастом. Сценарные параметры.
+      </div>
+      <div style="color:#a0aec0;font-size:.75rem;margin-top:4px">${res.components[0]?.note || ''}</div>
+    </div>`;
+}
+
+window.addEventListener('resize', () => { if(G.settlements.length) drawMap(null); });
+init();
+</script>
+</body>
+</html>

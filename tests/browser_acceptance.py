@@ -12,8 +12,16 @@ import sys
 import tempfile
 import time
 
+# Байпас системного прокси для локальных соединений (Edge debug, uvicorn)
+import os as _os
+for _v in ("NO_PROXY", "no_proxy"):
+    _os.environ.setdefault(_v, "127.0.0.1,localhost")
+
 import requests
 import websockets
+
+# Локальные соединения должны обходить системный прокси (если он задан)
+_NO_PROXY = {"http": None, "https": None}
 
 
 def free_port():
@@ -25,7 +33,7 @@ def free_port():
 def wait_for_server(url):
     for _ in range(100):
         try:
-            return requests.get(url, timeout=1)
+            return requests.get(url, timeout=1, proxies=_NO_PROXY)
         except requests.ConnectionError:
             time.sleep(.1)
     raise TimeoutError(url)
@@ -75,7 +83,7 @@ async def scenario(target, url, users, db, missing):
                            f.querySelector('button').disabled && document.querySelector('#feedback').textContent==='Сохранение…'""")
         assert loading
         await until("document.querySelector('#supplier').textContent.includes('Browser cargo')")
-        own = requests.get(url + "/api/requests", auth=("SUP-2", users["SUP-2"]), timeout=5).json()
+        own = requests.get(url + "/api/requests", proxies=_NO_PROXY, auth=("SUP-2", users["SUP-2"]), timeout=5).json()
         req = next(r for r in own["requests"] if r["label"] == "Browser cargo")
         assert req["mass_g"] == 100 and req["requested_by_utc"].endswith("09:10:00Z")
         rid = json.dumps(req["id"])
@@ -83,7 +91,7 @@ async def scenario(target, url, users, db, missing):
         await until(f"document.querySelector('#order').dataset.edit === {rid}")
         await js("f.elements.mass_g.value=200; f.requestSubmit()")
         await until("document.querySelector('#feedback').textContent.includes('10:00 UTC')")
-        revised = requests.get(url + "/api/requests/" + req["id"], auth=("SUP-2", users["SUP-2"]), timeout=5).json()
+        revised = requests.get(url + "/api/requests/" + req["id"], proxies=_NO_PROXY, auth=("SUP-2", users["SUP-2"]), timeout=5).json()
         assert revised["request"]["mass_g"] == 200
         assert revised["request"]["history"][-1]["previous"]["mass_g"] == 100
 

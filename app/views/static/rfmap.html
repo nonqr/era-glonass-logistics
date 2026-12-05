@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>BAS AeroLogistics — интерактивная карта эксплуатации БАС РФ</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/vendor/maplibre-gl.css">
+<link rel="stylesheet" href="/static/app.css">
+<style>
+body, html { margin: 0; height: 100%; font-family: system-ui, sans-serif; background: #12202e; color: #e8f0f8; }
+#rfmap { position: absolute; top: 0; bottom: 0; left: 0; right: 0; }
+.rf-panel { position: absolute; top: 10px; left: 10px; width: 330px; max-height: calc(100% - 20px);
+  overflow-y: auto; background: rgba(18, 32, 46, 0.95); border: 1px solid #2a4a66; border-radius: 8px; padding: 14px; z-index: 10; }
+.rf-panel h2 { margin: 0 0 8px; font-size: 15px; color: #7fb3d5; }
+.rf-panel h3 { margin: 10px 0 4px; font-size: 13px; color: #9cc4e0; }
+.rf-panel select, .rf-panel input { background: #0d1a26; color: #e8f0f8; border: 1px solid #2a4a66; border-radius: 4px; padding: 3px 6px; }
+.rf-panel button { background: #2a6284; color: #fff; border: none; border-radius: 4px; padding: 5px 12px; cursor: pointer; margin-top: 6px; }
+.rf-panel button:hover { background: #3a7aa4; }
+.rf-panel button.active { background: #37b26c; }
+.layer-ctl { display: flex; justify-content: space-between; align-items: center; padding: 3px 0; font-size: 12px; }
+.zone-legend { position: absolute; bottom: 10px; left: 10px; background: rgba(18,32,46,0.95); border: 1px solid #2a4a66; border-radius: 8px; padding: 8px 12px; z-index: 10; font-size: 12px; }
+.zone-legend .sq { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+.card-result { background: #0d1a26; border: 1px solid #2a4a66; border-radius: 6px; padding: 8px; margin-top: 8px; font-size: 12px; }
+.level-green { color: #37b26c; } .level-yellow { color: #e2a33c; }
+.level-orange { color: #e07b3c; } .level-red { color: #e05656; }
+.level-gray { color: #9a9a9a; }
+.badbox { background: rgba(224,86,86,0.15); border-left: 3px solid #e05656; padding: 6px 8px; margin: 4px 0; }
+.warnbox { background: rgba(226,163,60,0.15); border-left: 3px solid #e2a33c; padding: 6px 8px; margin: 4px 0; }
+.okbox { background: rgba(55,178,108,0.12); border-left: 3px solid #37b26c; padding: 6px 8px; margin: 4px 0; }
+.graybox { background: rgba(150,150,150,0.12); border-left: 3px solid #9a9a9a; padding: 6px 8px; margin: 4px 0; }
+.src-note { font-size: 10px; color: #7a95aa; }
+#rfStatus { position: absolute; top: 10px; right: 10px; background: rgba(18,32,46,0.95); border: 1px solid #2a4a66; border-radius: 6px; padding: 6px 10px; z-index: 10; font-size: 12px; }
+.kv { display: grid; grid-template-columns: 55% 45%; gap: 2px 8px; }
+.kv .k { color: #7a95aa; }
+.tabbar a { color: #7fb3d5; font-size: 11px; }
+</style>
+</head>
+<body>
+<div id="rfmap"></div>
+
+<div class="rf-panel" id="rfPanel">
+  <h2>🗺 Карта эксплуатации БАС — РФ</h2>
+  <div class="tabbar"><a href="/dispatcher">← кабинет диспетчера</a></div>
+
+  <h3>БАС и груз</h3>
+  <div class="layer-ctl"><label>Аппарат</label>
+    <select id="uasSelect"></select></div>
+  <div class="layer-ctl"><label>Груз, кг</label>
+    <input type="number" id="payloadKg" value="1.0" min="0" step="0.5" style="width:64px"></div>
+
+  <h3>Маршрут</h3>
+  <div class="layer-ctl"><label>Точка А (клик 1)</label><span id="ptA" class="src-note">не выбрана</span></div>
+  <div class="layer-ctl"><label>Точка Б (клик 2)</label><span id="ptB" class="src-note">не выбрана</span></div>
+  <button id="calcRoute">Рассчитать маршрут и энергию</button>
+  <div id="routeResult"></div>
+
+  <h3>Слои</h3>
+  <div class="layer-ctl"><label>METAR (наблюдения)</label>
+    <input type="checkbox" id="lyrMetar" checked></div>
+  <div class="layer-ctl"><label>Погодные точки (сетка)</label>
+    <input type="checkbox" id="lyrWeather" checked></div>
+  <div class="layer-ctl"><label>Города-ориентиры</label>
+    <input type="checkbox" id="lyrCities" checked></div>
+  <div class="layer-ctl"><label>Зоны оценки (по клику)</label>
+    <input type="checkbox" id="lyrZones" checked></div>
+
+  <h3>Клик по карте</h3>
+  <div id="pointResult" class="src-note">Кликните по карте: 1-й клик — точка А, 2-й — точка Б, далее — оценка точки.</div>
+
+  <div class="src-note" id="dataSources" style="margin-top:10px"></div>
+</div>
+
+<div class="zone-legend">
+  <b>Оценка зоны:</b>
+  <span class="sq" style="background:#37b26c"></span>допустимо
+  <span class="sq" style="background:#e2a33c"></span>умеренно
+  <span class="sq" style="background:#e07b3c"></span>высокий риск
+  <span class="sq" style="background:#e05656"></span>недопустимо
+  <span class="sq" style="background:#9a9a9a"></span>нет данных
+</div>
+
+<div id="rfStatus">загрузка…</div>
+
+<script src="/static/vendor/maplibre-gl.js"></script>
+<script src="/static/rfmap.js"></script>
+</body>
+</html>
