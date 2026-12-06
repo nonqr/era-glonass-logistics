@@ -481,7 +481,7 @@ def api_slots():
 
 from app.weather import open_meteo_points, metar_network, describe_weather
 from app.assessment import assess_zone
-from app.energy import DEMO_UAS, route_energy
+from app.energy import DEFAULT_DEMO_UAS, DEMO_UAS, UASProfile, payload_block, route_energy
 import math
 
 
@@ -527,6 +527,28 @@ def rf_weather(lat: float = Query(...), lng: float = Query(...)):
     }
 
 
+# Поддержка сохранённых запросов от предыдущей версии карты.
+_RF_UAS_ALIASES = {
+    "demo-quadcopter-3kg": DEFAULT_DEMO_UAS,
+    "demo-winter-3kg": DEFAULT_DEMO_UAS,
+    "demo-fixedwing-5kg": "demo-cargo-40kg",
+}
+
+
+def _rf_flight_inputs(body: dict) -> tuple[UASProfile, float]:
+    uas_id = body.get("uas_id", DEFAULT_DEMO_UAS)
+    uas = DEMO_UAS.get(_RF_UAS_ALIASES.get(uas_id, uas_id)) if isinstance(uas_id, str) else None
+    if uas is None:
+        raise HTTPException(422, f"Неизвестный профиль. Доступны: {', '.join(DEMO_UAS)}")
+    try:
+        payload = float(body.get("payload_kg", 0))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise HTTPException(422, "Укажите массу груза в килограммах") from exc
+    if not 0 <= payload < float("inf"):
+        raise HTTPException(422, "Масса груза должна быть неотрицательной")
+    return uas, payload
+
+
 @app.post("/api/rf/assess", dependencies=[Depends(dispatcher)])
 def rf_assess_point(body: dict):
     """Оценить одну точку для конкретного БАС.
@@ -534,15 +556,11 @@ def rf_assess_point(body: dict):
     Погода запрашивается в реальном времени.
     """
     lat = body.get("lat"); lng = body.get("lng")
-    uas_id = body.get("uas_id", "demo-quadcopter-3kg")
-    payload_kg = float(body.get("payload_kg", 0))
+    uas, payload_kg = _rf_flight_inputs(body)
     bearing = float(body.get("bearing_deg", 0))
 
     if lat is None or lng is None:
         raise HTTPException(422, "Укажите lat и lng")
-    uas = DEMO_UAS.get(uas_id)
-    if uas is None:
-        raise HTTPException(422, f"Неизвестный uas_id. Доступны: {list(DEMO_UAS)}")
 
     weather_data = None
     try:
@@ -564,7 +582,7 @@ def rf_assess_point(body: dict):
         "factors": za.factors, "data_quality": za.data_quality,
         "data_gaps": za.data_gaps,
         "note": "оценочные данные — не является официальным разрешением",
-        "simulation": "demo" in uas.model.lower(),
+        "simulation": True,
     }
 
 
@@ -577,10 +595,7 @@ RF_WEATHER_NODES = [
 @app.post("/api/rf/weather-grid", dependencies=[Depends(dispatcher)])
 def rf_weather_grid(body: dict):
     """Погодные узлы зоны пилота, полученные одним запросом прогноза."""
-    uas = DEMO_UAS.get(body.get("uas_id", "demo-quadcopter-3kg"))
-    payload = body.get("payload_kg", 0)
-    if uas is None or type(payload) not in (int, float) or not 0 <= payload < float("inf"):
-        raise HTTPException(422, "Проверьте профиль БАС и массу груза")
+    uas, payload = _rf_flight_inputs(body)
     try:
         forecast = open_meteo_points(RF_WEATHER_NODES)
     except Exception as exc:
@@ -622,7 +637,7 @@ def rf_uas_profiles():
              "cruise_mps": v.cruise_mps, "max_wind_mps": v.max_wind_mps,
              "max_gust_mps": v.max_gust_mps, "temp_range_c": list(v.temp_range_c),
              "max_range_m": v.max_range_m, "reserve_pct": v.reserve_pct,
-             "is_demo": "demo" in k}
+             "max_payload_kg": v.max_payload_kg, "is_demo": True}
             for k, v in DEMO_UAS.items()
         ],
     }
@@ -638,16 +653,14 @@ def rf_route_energy(body: dict):
     """
     from_lat = body.get("from_lat"); from_lng = body.get("from_lng")
     to_lat = body.get("to_lat"); to_lng = body.get("to_lng")
-    uas_id = body.get("uas_id", "demo-quadcopter-3kg")
-    payload_kg = float(body.get("payload_kg", 0))
+    uas, payload_kg = _rf_flight_inputs(body)
     from_elev = float(body.get("from_elevation_m", 0))
     to_elev = float(body.get("to_elevation_m", 0))
 
     if any(x is None for x in (from_lat, from_lng, to_lat, to_lng)):
         raise HTTPException(422, "Укажите from_lat, from_lng, to_lat, to_lng")
-    uas = DEMO_UAS.get(uas_id)
-    if uas is None:
-        raise HTTPException(422, f"Неизвестный uas_id. Доступны: {list(DEMO_UAS)}")
+    if overload := payload_block(uas, payload_kg):
+        raise HTTPException(422, overload)
 
     dist_m = _haversine_m(from_lat, from_lng, to_lat, to_lng)
     bearing = _bearing(from_lat, from_lng, to_lat, to_lng)
@@ -690,7 +703,7 @@ def rf_route_energy(body: dict):
         "warnings": re.warnings,
         "weather_source": "Open-Meteo" if weather_mid else "данные недоступны",
         "uncertainty_note": re.uncertainty_note,
-        "simulation": "demo" in uas.model.lower(),
+        "simulation": True,
     }
 
 

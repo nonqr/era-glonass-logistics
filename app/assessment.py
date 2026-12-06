@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
-from app.energy import UASProfile, wind_components, _air_density
+from app.energy import UASProfile, wind_components, _air_density, payload_block
 from app.weather import describe_weather
 import math
 
@@ -39,16 +39,18 @@ def assess_zone(uas: UASProfile, payload_kg: float,
                 wind_dir_deg: float = 0,
                 ) -> ZoneAssessment:
     """Оценить одну точку/зону для конкретного БАС в текущих условиях."""
-    hard_blocks = []
+    overload = payload_block(uas, payload_kg)
+    hard_blocks = [overload] if overload else []
     warnings = []
-    factors = []
+    factors = [{"name": "Масса груза", "value": f"{payload_kg:g} из {uas.max_payload_kg:g} кг",
+                "impact": "hard_block" if overload else "ok"}]
     gaps = []
 
     if weather is None and temp_c is None:
         return ZoneAssessment(
-            level="gray", score=0.5, hard_blocks=[],
+            level="red" if overload else "gray", score=0.0 if overload else 0.5, hard_blocks=hard_blocks,
             warnings=["Нет погодных данных для этой точки"],
-            factors=[], data_quality="missing",
+            factors=factors, data_quality="missing",
             data_gaps=["температура", "ветер", "видимость"],
         )
 

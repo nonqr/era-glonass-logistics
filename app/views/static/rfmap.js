@@ -16,7 +16,7 @@ function fmt(v, digits=1) { return v == null ? "—" : Number(v).toFixed(digits)
 const S = {
   map: null, uas: [], clickPhase: 0,
   ptA: null, ptB: null,
-  assessMarkers: [],
+  pointUnderReview: null,
   metar: null,
   weatherGrid: null,
   weatherNodes: [],
@@ -154,7 +154,6 @@ async function loadUAS() {
   S.uas = r.profiles || [];
   const sel = el('uasSelect');
   sel.innerHTML = S.uas.map(u => `<option value="${esc(u.id)}">${esc(u.model)}</option>`).join('');
-  if (S.uas.some(u => u.id === 'demo-winter-3kg')) sel.value = 'demo-winter-3kg';
   showUasTemperature();
 }
 
@@ -164,6 +163,10 @@ function showUasTemperature() {
   el('uasTemperature').textContent = range
     ? `Диапазон в демомодели: ${signed(range[0])}…${signed(range[1])} °C`
     : '';
+}
+
+function flightInputs() {
+  return {uas_id: el('uasSelect').value || undefined, payload_kg: Number(el('payloadKg').value)};
 }
 
 async function loadMETAR() {
@@ -183,10 +186,7 @@ let weatherRevision = 0;
 async function loadWeatherGrid() {
   const revision = ++weatherRevision;
   el('rfStatus').textContent = 'загрузка погоды…';
-  const params = {
-    uas_id: el('uasSelect').value || 'demo-quadcopter-3kg',
-    payload_kg: Number(el('payloadKg').value),
-  };
+  const params = flightInputs();
   const batch = await API.post('/api/rf/weather-grid', params).catch(() => null);
   const local = !batch?.ok;
   // Используем прежний кэш опорных точек, когда прогноз всей зоны недоступен.
@@ -439,12 +439,15 @@ async function handleMapClick(e) {
   }
 }
 
+let pointRevision = 0;
 async function assessPoint(lat, lng, label) {
-  el('pointResult').innerHTML = `Оценка ${label} (${lat.toFixed(3)}, ${lng.toFixed(3)})… `;
-  const uasId = el('uasSelect').value || 'demo-quadcopter-3kg';
-  const payload = parseFloat(el('payloadKg').value) || 0;
+  const revision = ++pointRevision;
+  S.pointUnderReview = [lat, lng, label];
+  el('pointResult').textContent = `Оценка ${label} (${lat.toFixed(3)}, ${lng.toFixed(3)})…`;
   try {
-    const r = await API.post('/api/rf/assess', {lat, lng, uas_id: uasId, payload_kg: payload});
+    const r = await API.post('/api/rf/assess', {lat, lng, ...flightInputs()});
+    if (revision !== pointRevision) return;
+    if (!r.ok) throw new Error(r.detail || 'Оценка недоступна');
     const color = LEVEL_COLOR[r.level] || '#74839f';
     const blocks = (r.hard_blocks || []).map(x => `<div class="badbox">⛔ ${esc(x)}</div>`).join('');
     const warns = (r.warnings || []).map(x => `<div class="warnbox">⚠ ${esc(x)}</div>`).join('');
@@ -452,7 +455,8 @@ async function assessPoint(lat, lng, label) {
       `<div class="kv"><span class="k">${esc(f.name)}</span><span>${esc(f.value)}</span></div>`).join('');
     el('pointResult').innerHTML =
       `<div class="card-result">
-         <b>Точка ${label}:</b> <span class="level-${r.level}">${esc(LEVEL_RU[r.level] || r.level)}</span><br>
+         <b>Точка ${esc(label)}:</b> <span class="level-${r.level}">${esc(LEVEL_RU[r.level] || r.level)}</span>
+         <div class="src-note">${esc(r.uas)} · ${lat.toFixed(3)}, ${lng.toFixed(3)}</div>
          ${blocks}${warns}
          <div class="kv" style="margin-top:4px">${factors}</div>
          <div class="src-note">Качество данных: ${esc(r.data_quality)}
@@ -463,7 +467,7 @@ async function assessPoint(lat, lng, label) {
     // Добавляем маркер
     updateAssessMarker(lat, lng, label, color);
   } catch(err) {
-    el('pointResult').textContent = `Ошибка оценки: ${err.message}`;
+    if (revision === pointRevision) el('pointResult').textContent = err.message;
   }
 }
 
@@ -478,6 +482,9 @@ function updateAssessMarker(lat, lng, label, color) {
 }
 
 function updateRouteMarkers() {
+  routeRevision++;
+  el('calcRoute').disabled = false;
+  el('routeResult').textContent = '';
   const features = [];
   if (S.ptA) features.push({type:'Feature', geometry:{type:'Point', coordinates:S.ptA},
     properties:{label:'А', color:'#1c5df0'}});
@@ -497,7 +504,9 @@ function updateRouteMarkers() {
 // =========================================================================
 // Расчёт маршрута
 // =========================================================================
-el('calcRoute').onclick = async () => {
+let routeRevision = 0;
+async function calculateRoute() {
+  const revision = ++routeRevision;
   if (!S.ptA || !S.ptB) {
     el('routeResult').innerHTML = '<div class="warnbox">Выберите точки А и Б на карте</div>';
     return;
@@ -505,17 +514,17 @@ el('calcRoute').onclick = async () => {
   el('routeResult').innerHTML = 'Расчёт…';
   el('calcRoute').disabled = true;
   try {
-    const uasId = el('uasSelect').value || 'demo-quadcopter-3kg';
-    const payload = parseFloat(el('payloadKg').value) || 0;
     const r = await API.post('/api/rf/route-energy', {
       from_lat: S.ptA[1], from_lng: S.ptA[0],
       to_lat: S.ptB[1], to_lng: S.ptB[0],
-      uas_id: uasId, payload_kg: payload,
+      ...flightInputs(),
     });
+    if (revision !== routeRevision) return;
+    if (!r.ok) throw new Error(r.detail || 'Расчёт недоступен');
     const cls = r.can_complete ? 'okbox' : 'badbox';
     const warns = (r.warnings || []).map(x => `<div class="warnbox">⚠ ${esc(x)}</div>`).join('');
     el('routeResult').innerHTML = `<div class="card-result">
-      <div class="${cls}">${r.can_complete ? '✓ Маршрут выполним' : '⛔ Недостаточно заряда'}</div>
+      <div class="${cls}">${r.can_complete ? '✓ Заряда достаточно' : '⛔ Недостаточно заряда'}</div>
       <div class="kv" style="margin-top:6px">
         <span class="k">Дальность</span><span>${(r.distance_m/1000).toFixed(1)} км</span>
         <span class="k">Время полёта</span><span>${r.flight_time_min} мин</span>
@@ -528,11 +537,12 @@ el('calcRoute').onclick = async () => {
       <div class="src-note">${esc(r.uncertainty_note)}<br>Аппарат: ${esc(r.uas)}</div>
     </div>`;
   } catch(err) {
-    el('routeResult').innerHTML = `<div class="badbox">Ошибка: ${esc(err.message)}</div>`;
+    if (revision === routeRevision) el('routeResult').innerHTML = `<div class="badbox">${esc(err.message)}</div>`;
   } finally {
-    el('calcRoute').disabled = false;
+    if (revision === routeRevision) el('calcRoute').disabled = false;
   }
-};
+}
+el('calcRoute').onclick = calculateRoute;
 
 // =========================================================================
 // Переключение слоёв
@@ -541,12 +551,14 @@ el('calcRoute').onclick = async () => {
   el(id)?.addEventListener('change', updateLayers);
 });
 
-// Перезагрузить сетку при смене БАС
-el('uasSelect').addEventListener('change', () => {
+function refreshFlightAssessment() {
   showUasTemperature();
   loadWeatherGrid();
-});
-el('payloadKg').addEventListener('change', () => loadWeatherGrid());
+  if (S.pointUnderReview) assessPoint(...S.pointUnderReview);
+  if (S.ptA && S.ptB && el('routeResult').textContent) calculateRoute();
+}
+el('uasSelect').addEventListener('change', refreshFlightAssessment);
+el('payloadKg').addEventListener('change', refreshFlightAssessment);
 
 // Старт
 initMap();

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
 
@@ -16,6 +16,7 @@ class UASProfile:
     """Технические характеристики конкретного БАС."""
     model: str
     mtom_kg: float              # максимальная взлётная масса, кг
+    max_payload_kg: float       # максимальная масса груза, кг
     battery_wh: float           # ёмкость АКБ, Вт·ч
     cruise_mps: float           # крейсерская скорость, м/с
     max_wind_mps: float         # максимально допустимый ветер, м/с
@@ -30,31 +31,30 @@ class UASProfile:
     reserve_pct: float = 20.0         # обязательный остаток энергии в конце, %
 
 
-# Демонстрационные профили (явно маркированы как синтетические)
+# Синтетические параметры для сравнения двух классов на карте погоды.
+DEFAULT_DEMO_UAS = "demo-cargo-15kg"
 DEMO_UAS: dict[str, UASProfile] = {
-    "demo-quadcopter-3kg": UASProfile(
-        model="Демо-коптер 3 кг (синтетические характеристики)",
-        mtom_kg=5.0, battery_wh=350, cruise_mps=12.5,
-        max_wind_mps=10, max_gust_mps=14,
-        temp_range_c=(-20, 45),
-        hover_watts=550, cruise_watts=380, climb_wmps=120,
+    DEFAULT_DEMO_UAS: UASProfile(
+        model="Зимний дрон до 15 кг",
+        mtom_kg=40, max_payload_kg=15, battery_wh=2500, cruise_mps=13,
+        max_wind_mps=10, max_gust_mps=14, temp_range_c=(-40, 45),
+        hover_watts=3500, cruise_watts=2400, climb_wmps=750,
         ip_rating="IP43", min_visibility_m=800, max_range_m=18000, reserve_pct=20,
     ),
-    "demo-fixedwing-5kg": UASProfile(
-        model="Демо-самолёт 5 кг (синтетические характеристики)",
-        mtom_kg=7.0, battery_wh=600, cruise_mps=20.0,
-        max_wind_mps=15, max_gust_mps=20,
-        temp_range_c=(-30, 50),
-        hover_watts=0, cruise_watts=250, climb_wmps=80,
-        ip_rating="IP44", min_visibility_m=600, max_range_m=35000, reserve_pct=20,
+    "demo-cargo-40kg": UASProfile(
+        model="Зимний дрон до 40 кг",
+        mtom_kg=92, max_payload_kg=40, battery_wh=6200, cruise_mps=16,
+        max_wind_mps=14, max_gust_mps=18, temp_range_c=(-45, 45),
+        hover_watts=8000, cruise_watts=5400, climb_wmps=1650,
+        ip_rating="IP44", min_visibility_m=700, max_range_m=28000, reserve_pct=20,
     ),
 }
 
-DEMO_UAS["demo-winter-3kg"] = replace(
-    DEMO_UAS["demo-quadcopter-3kg"],
-    model="Зимний демо-коптер",
-    temp_range_c=(-40, 45),
-)
+
+def payload_block(profile: UASProfile, payload_kg: float) -> str | None:
+    if payload_kg > profile.max_payload_kg:
+        return f"Груз {payload_kg:g} кг превышает предел {profile.max_payload_kg:g} кг для выбранного дрона."
+    return None
 
 
 def _air_density(temp_c: float, pressure_hpa: float, humidity_pct: float = 60) -> float:

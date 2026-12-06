@@ -81,7 +81,7 @@ async def run_rfmap_scenario(target, url, password):
         assert await js("S.map.getLayoutProperty('weather-field', 'visibility')") == "visible"
 
         assert await js("el('weatherMetric').value === 'temperature' && el('weatherLegend').textContent.includes('°C')")
-        assert await js("el('uasSelect').value === 'demo-winter-3kg'")
+        assert await js("el('uasSelect').value === 'demo-cargo-15kg' && el('uasSelect').options.length === 2")
         await js("el('weatherMetric').value = 'wind'; el('weatherMetric').dispatchEvent(new Event('change'))")
         assert await js("el('weatherLegend').textContent.includes('м/с')")
         await until("S.map.isSourceLoaded('weather-field-src')")
@@ -160,6 +160,19 @@ async def run_rfmap_scenario(target, url, password):
         # 9. Маркеры точек и линия маршрута попали в источники карты
         assert await js("S.map.getSource('point-src')._data.features.length") == 2
         assert await js("S.map.getSource('route-src')._data.features.length") == 1
+
+        # Смена профиля пересчитывает уже выбранную точку и готовый маршрут.
+        await js("el('payloadKg').value = '20'; el('payloadKg').dispatchEvent(new Event('change'))")
+        await until("el('pointResult').textContent.includes('превышает предел 15 кг')")
+        await until("el('routeResult').textContent.includes('превышает предел 15 кг')")
+        expected_errors = cdp.take_problems()
+        assert all("422" in problem and "/api/rf/route-energy" in problem for problem in expected_errors), expected_errors
+        await js("el('uasSelect').value = 'demo-cargo-40kg'; el('uasSelect').dispatchEvent(new Event('change'))")
+        assert await js("el('uasTemperature').textContent.includes('−45')")
+        await until("el('pointResult').textContent.includes('до 40 кг')")
+        await until("el('routeResult').textContent.includes('до 40 кг')")
+        await until("S.weatherGrid.every(node => !node.assess.hard_blocks.some(reason => reason.includes('предел 15 кг')))")
+        await until("S.map.isSourceLoaded('weather-field-src')")
 
         # 10. За весь сценарий в консоли нет ошибок (CORS, glyphs, исключения, неудачные загрузки)
         cdp.assert_clean("rfmap")
