@@ -11,4 +11,8 @@ build/
 *.log
 
 /data/demo.db*
+/.demo-runtime/
 /.claude/
+
+# Weather data cache (regenerated on demand)
+data/open_data/cache/

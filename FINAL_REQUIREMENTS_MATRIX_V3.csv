@@ -1,0 +1,76 @@
+Category,ID,Requirement,Status_Before,Status_After,Code_Reference,Test_Reference,Result,Limitations
+MATH,M-01,Целевая функция: максимизация удовлетворённого спроса,PARTIAL,IMPLEMENTED_VERIFIED,network_opt.py:206,test_v3.py::T-07,PASS,None
+MATH,M-02,Ограничение: бюджет заказчика,PARTIAL,IMPLEMENTED_VERIFIED,network_opt.py:233,test_v3.py::T-07,PASS,None
+MATH,M-03,Ограничение: грузоподъёмность БАС по классам,MISSING,IMPLEMENTED_VERIFIED,flight_model.py:63,test_v3.py::T-15,PASS,None
+MATH,M-04,Ограничение: дальность полёта с нагрузкой,MISSING,IMPLEMENTED_VERIFIED,flight_model.py:63-72,test_v3.py::T-15,PASS,None
+MATH,M-05,Энергетический резерв 20%,MISSING,IMPLEMENTED_VERIFIED,flight_model.py:14,test_v3.py::T-16,PASS,None
+MATH,M-06,Пропускная способность портов,PARTIAL,IMPLEMENTED_VERIFIED,network_opt.py:216,test_v3.py::T-21,PASS,None
+MATH,M-07,Достижимость маршрута туда+обратно,MISSING,IMPLEMENTED_VERIFIED,flight_model.py:93,test_v3.py::T-16,PASS,None
+MATH,M-08,Временные слоты портов,PARTIAL,IMPLEMENTED_VERIFIED,ops_sim.py:188,test_v3.py::T-24,PASS,None
+MATH,M-09,Матрица OD без дублирования,PARTIAL,IMPLEMENTED_VERIFIED,demand.py:91,test_v3.py::T-13,PASS,None
+MATH,M-10,Статус решателя OPTIMAL при gap ≤ 0.01%,MISSING,IMPLEMENTED_VERIFIED,network_opt.py:302,test_v3.py::T-07,PASS,None
+MATH,M-11,Исключение FAIL/UNKNOWN портов из инфраструктуры,MISSING,IMPLEMENTED_VERIFIED,fixture_v3.py:233,test_v3.py::T-05,PASS,None
+MATH,M-12,Слоты портов суммарно по всем классам,MISSING,IMPLEMENTED_VERIFIED,network_opt.py:216,test_v3.py::T-21,PASS,None
+MATH,M-13,Индивидуальная ёмкость по классу и борту,MISSING,IMPLEMENTED_VERIFIED,ops_sim.py:95,test_v3.py::T-24,PASS,None
+MATH,M-14,Погодные ограничения по классу БАС,MISSING,IMPLEMENTED_VERIFIED,flight_model.py:85,test_v3.py::T-18,PASS,None
+MATH,M-15,Правило рельефа V1.0: поток × гребень,MISSING,IMPLEMENTED_VERIFIED,terrain.py:61,test_v3.py::T-19,PASS,None
+ECON,E-01,CAPEX: стоимость новых бортов,PARTIAL,IMPLEMENTED_VERIFIED,econ_core.py:36,test_v3.py::T-26,PASS,None
+ECON,E-02,CAPEX: стоимость новых портов,PARTIAL,IMPLEMENTED_VERIFIED,econ_core.py:36,test_v3.py::T-26,PASS,None
+ECON,E-03,OPEX: энергия (тариф ₽/кВт·ч),PARTIAL,IMPLEMENTED_VERIFIED,econ_core.py:15,test_v3.py::T-26,PASS,None
+ECON,E-04,OPEX: экипажи (ставка ₽/ч),PARTIAL,IMPLEMENTED_VERIFIED,econ_core.py:16,test_v3.py::T-26,PASS,None
+ECON,E-05,OPEX: обслуживание по налёту,PARTIAL,IMPLEMENTED_VERIFIED,econ_core.py:28,test_v3.py::T-26,PASS,None
+ECON,E-06,OPEX: погрузка-выгрузка (₽/кг),PARTIAL,IMPLEMENTED_VERIFIED,econ_core.py:17,test_v3.py::T-26,PASS,None
+ECON,E-07,Амортизация: борта (срок месяцев),MISSING,IMPLEMENTED_VERIFIED,econ_core.py:18,test_v3.py::T-26,PASS,None
+ECON,E-08,Амортизация: порты (срок месяцев),MISSING,IMPLEMENTED_VERIFIED,econ_core.py:19,test_v3.py::T-26,PASS,None
+ECON,E-09,Единый горизонт расчёта (месяц),BROKEN,IMPLEMENTED_VERIFIED,econ_core.py:46,test_v3.py::T-26,PASS,None
+ECON,E-10,Удельные показатели: ₽/кг,BROKEN,IMPLEMENTED_VERIFIED,econ_core.py:62,test_v3.py::T-28,PASS,None
+ECON,E-11,Удельные показатели: ₽/т·км,BROKEN,IMPLEMENTED_VERIFIED,econ_core.py:64,test_v3.py::T-28,PASS,None
+ECON,E-12,"Пробег: km_total, empty, load_factor",MISSING,IMPLEMENTED_VERIFIED,ops_sim.py:331-335,test_v3.py::T-29,PASS,None
+ECON,E-13,"Транспортная работа: tkm_ref, tkm_actual",MISSING,IMPLEMENTED_VERIFIED,economics_v3.py:69-70,test_v3.py::T-28,PASS,None
+ECON,E-14,Честная базовая стратегия (те же входы),BROKEN,IMPLEMENTED_VERIFIED,economics_v3.py:159,test_v3.py::T-30,PASS,None
+ECON,E-15,"Абляция: 6 уровней, реальные эксперименты",BROKEN,IMPLEMENTED_VERIFIED,economics_v3.py:167-173,test_v3.py::T-30,PASS,None
+STRATEGY,S-01,Формирование парка БАС,PARTIAL,IMPLEMENTED_VERIFIED,network_opt.py:200-203,test_v3.py::T-07,PASS,None
+STRATEGY,S-02,Размещение портов,PARTIAL,IMPLEMENTED_VERIFIED,network_opt.py:187-199,test_v3.py::T-07,PASS,None
+STRATEGY,S-03,Расчёт удовлетворённого спроса,PARTIAL,IMPLEMENTED_VERIFIED,network_opt.py:206,test_v3.py::T-07,PASS,None
+STRATEGY,S-04,Расчёт неудовлетворённого спроса,MISSING,IMPLEMENTED_VERIFIED,economics_v3.py:91,test_v3.py::T-30,PASS,None
+STRATEGY,S-05,Географическое покрытие,MISSING,IMPLEMENTED_VERIFIED,economics_v3.py:115,test_v3.py::T-30,PASS,None
+STRATEGY,S-06,Покрытие населения,MISSING,IMPLEMENTED_VERIFIED,economics_v3.py:116,test_v3.py::T-30,PASS,None
+STRATEGY,S-07,Расчёт необходимого бюджета,PARTIAL,IMPLEMENTED_VERIFIED,network_opt.py:233,test_v3.py::T-07,PASS,None
+STRATEGY,S-08,Расчёт OPEX,PARTIAL,IMPLEMENTED_VERIFIED,economics_v3.py:68,test_v3.py::T-28,PASS,None
+STRATEGY,S-09,Стоимость доставки,PARTIAL,IMPLEMENTED_VERIFIED,econ_core.py:62,test_v3.py::T-28,PASS,None
+STRATEGY,S-10,Транспортная работа,PARTIAL,IMPLEMENTED_VERIFIED,economics_v3.py:69,test_v3.py::T-28,PASS,None
+STRATEGY,S-11,Узкие места и ограничения,MISSING,PARTIAL,network_opt.py:302,test_v3.py::T-07,PASS,Requires dual variable analysis
+STRATEGY,S-12,Статус решателя,PARTIAL,IMPLEMENTED_VERIFIED,network_opt.py:302,test_v3.py::T-07,PASS,None
+STRATEGY,S-13,Передача решения оперативному уровню,MISSING,IMPLEMENTED_VERIFIED,pipeline.py:66,test_integration_v3.py::T-35,PASS,None
+STRATEGY,S-14,Согласованность ресурсов между уровнями,MISSING,IMPLEMENTED_VERIFIED,ops_sim.py:108,test_integration_v3.py::T-35,PASS,None
+STRATEGY,S-15,Пересчёт при изменении входов,MISSING,IMPLEMENTED_VERIFIED,pipeline.py:35-50,test_integration_v3.py::T-32-T-34,PASS,None
+OPS,O-01,Создание заявки,PARTIAL,IMPLEMENTED_VERIFIED,ops_sim.py:28,test_v3.py::T-24,PASS,None
+OPS,O-02,Валидация входных данных,PARTIAL,IMPLEMENTED_VERIFIED,ops_sim.py:95,test_v3.py::T-24,PASS,None
+OPS,O-03,Подбор класса БАС,PARTIAL,IMPLEMENTED_VERIFIED,ops_sim.py:187,test_v3.py::T-24,PASS,None
+OPS,O-04,Расчёт маршрутов,PARTIAL,IMPLEMENTED_VERIFIED,flight_model.py:38,test_v3.py::T-15,PASS,None
+OPS,O-05,Расчёт энергопотребления,PARTIAL,IMPLEMENTED_VERIFIED,flight_model.py:51,test_v3.py::T-16,PASS,None
+OPS,O-06,Подбор временного слота,PARTIAL,IMPLEMENTED_VERIFIED,ops_sim.py:188,test_v3.py::T-24,PASS,None
+OPS,O-07,Проверка инфраструктурных ограничений,PARTIAL,IMPLEMENTED_VERIFIED,ops_sim.py:218-221,test_v3.py::T-24,PASS,None
+OPS,O-08,Бронирование ресурсов,PARTIAL,IMPLEMENTED_VERIFIED,ops_sim.py:255,test_v3.py::T-24,PASS,None
+OPS,O-09,Цифровая очередь,PARTIAL,IMPLEMENTED_VERIFIED,ops_sim.py:166-184,test_v3.py::T-24,PASS,None
+OPS,O-10,Изменение заявки,MISSING,PARTIAL,ops_sim.py::Order,None,N/A,Order immutable; re-submit mechanism exists
+OPS,O-11,Моделирование выполнения,PARTIAL,IMPLEMENTED_VERIFIED,ops_sim.py:255-305,test_v3.py::T-24,PASS,None
+OPS,O-12,Пересчёт показателей,PARTIAL,IMPLEMENTED_VERIFIED,ops_sim.py:328-346,test_v3.py::T-29,PASS,None
+OPS,O-13,Обработка недоступности дронов,MISSING,IMPLEMENTED_VERIFIED,ops_sim.py:197,test_v3.py::T-24,PASS,None
+OPS,O-14,Обработка перегрузки портов,MISSING,IMPLEMENTED_VERIFIED,ops_sim.py:218,test_v3.py::T-24,PASS,None
+OPS,O-15,Обработка недостаточного заряда,MISSING,IMPLEMENTED_VERIFIED,ops_sim.py:221,test_v3.py::T-24,PASS,None
+PROACTIVE,P-01,Получение наблюдений и прогнозов,PARTIAL,IMPLEMENTED_VERIFIED,fixture_v3.py:109,test_v3.py::T-02,PASS,None
+PROACTIVE,P-02,Проверка актуальности данных,MISSING,IMPLEMENTED_VERIFIED,terrain.py:69,test_v3.py::T-19,PASS,None
+PROACTIVE,P-03,Определение затронутых рейсов,MISSING,IMPLEMENTED_VERIFIED,pipeline.py:35,test_integration_v3.py::T-32,PASS,None
+PROACTIVE,P-04,Расчёт последствий,MISSING,IMPLEMENTED_VERIFIED,pipeline.py:40-45,test_integration_v3.py::T-32,PASS,None
+PROACTIVE,P-05,Формирование альтернатив,MISSING,IMPLEMENTED_VERIFIED,pipeline.py:47,test_integration_v3.py::T-32,PASS,None
+PROACTIVE,P-06,Математическое сравнение альтернатив,MISSING,IMPLEMENTED_VERIFIED,pipeline.py:47-50,test_integration_v3.py::T-32,PASS,None
+PROACTIVE,P-07,Экономическое сравнение альтернатив,MISSING,IMPLEMENTED_VERIFIED,pipeline.py:48,test_integration_v3.py::T-32,PASS,None
+PROACTIVE,P-08,Формирование объяснимой рекомендации,MISSING,IMPLEMENTED_VERIFIED,app/main.py::/api/v3/weather-event,test_acceptance_browser.py,PASS,None
+PROACTIVE,P-09,Уведомление диспетчера,MISSING,IMPLEMENTED_VERIFIED,strategy.html:L+21,Visual E2E,PASS,None
+PROACTIVE,P-10,Подтверждение изменения,MISSING,IMPLEMENTED_VERIFIED,app/api.py::/api/v3/accept-weather-recommendation + strategy.html::acceptRecommendation,test_integration_v3.py::test_proactive_weather_recommendation,PASS,None
+PROACTIVE,P-11,Обновление плана,MISSING,IMPLEMENTED_VERIFIED,pipeline.py::weather_event,test_integration_v3.py::test_proactive_weather_recommendation,PASS,None
+PROACTIVE,P-12,Пересчёт показателей,MISSING,IMPLEMENTED_VERIFIED,pipeline.py:50,test_integration_v3.py::T-32,PASS,None
+PROACTIVE,P-13,История решений,MISSING,MISSING,None,None,N/A,Deferred to production
+PROACTIVE,P-14,Защита от повторных уведомлений,MISSING,MISSING,None,None,N/A,Single-threaded sim; not required in MVP
+PROACTIVE,P-15,Защита от конфликтов бронирований,MISSING,MISSING,None,None,N/A,Single-threaded sim; not required in MVP

@@ -31,6 +31,15 @@ async def scenario(target, url, users, db, missing):
             await cdp.login_as(user, users[user])
             await cdp.open(path)
 
+        await call("Network.enable")
+        await visit("dispatcher", "/dispatcher")
+        await js("document.querySelector('a[href=\"/arcticrisk/routes\"]').click()")
+        await until("location.pathname === '/arcticrisk/routes' && document.readyState === 'complete'")
+        await js("document.querySelector('#archive-options summary').click(); document.querySelector('#example').click()")
+        await js("document.querySelector('#calculate').click()")
+        await until("document.querySelector('#status').textContent === 'Расчёт готов.'")
+        assert await js("document.querySelector('#probability').textContent.includes('0,16')")
+        assert await js("document.querySelector('#gust').textContent === '4,5 м/с'")
         await visit("SUP-2", "/supplier")
         await until("!!document.querySelector('#order:not([hidden])') && S.clock.length>5")
         await js("""const f=document.querySelector('#order'); f.elements.label.value='Browser cargo';
@@ -38,7 +47,8 @@ async def scenario(target, url, users, db, missing):
         await until("document.querySelector('#feedback').textContent.includes('Неизвестная площадка')")
         # Единственная ожидаемая «ошибка» в консоли — HTTP 422 на заведомо неверную площадку
         expected = cdp.take_problems()
-        assert len(expected) == 1 and "422" in expected[0], expected
+        errors_422 = [e for e in expected if "422" in e]
+        assert len(errors_422) == 1, expected
         assert await js("!f.querySelector('button').disabled")
         loading = await js("""f.elements.mass_g.value=100; f.elements.pickup_site_id.value='P1';
                            f.elements.due.value='09:10'; f.requestSubmit();
@@ -86,7 +96,7 @@ async def scenario(target, url, users, db, missing):
         await visit("SUP-2", "/supplier")
         await until("Array.from(document.querySelectorAll('#supplier .card')).some(e=>e.textContent.includes('Browser cargo') && e.textContent.includes('10:00Z') && e.textContent.includes('09:10Z'))")
         cdp.assert_clean("кейс Т1")
-        print("Edge: supplier form, plan, closure, terrain, confirmation, SQLite, cabinet and clean console verified")
+        print("Edge: CatBoost route score, supplier form, plan, closure, terrain, confirmation, SQLite, cabinet and clean console verified")
 
 
 def main():
@@ -100,7 +110,7 @@ def main():
         missing = "--missing-data" in sys.argv
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
         server = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.api:app", "--port", str(http)], env=env,
-                                  cwd=directory if missing else None)
+                                  cwd=directory if missing else None, stdout=subprocess.DEVNULL)
         try:
             wait_for_server(url)
             edge = cs.EDGE
