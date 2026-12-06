@@ -86,6 +86,34 @@ async def run_rfmap_scenario(target, url, password):
         assert await js("el('weatherLegend').textContent.includes('м/с')")
         await until("S.map.isSourceLoaded('weather-field-src')")
 
+        # Узкий зимний диапазон различим, одинаковые значения дают один оттенок.
+        assert await js("""(async () => {
+          const previous = S.weatherNodes;
+          el('weatherMetric').value = 'temperature';
+          try {
+            const pixelsDiffer = async (first, second) => {
+              S.weatherNodes = [
+                {lng:129.55, lat:62.12, current:{temperature_2m:first}},
+                {lng:130.08, lat:61.86, current:{temperature_2m:second}}
+              ];
+              const idle = new Promise(resolve => S.map.once('idle', resolve));
+              renderWeatherField();
+              await idle;
+              const img = new Image();
+              img.src = S.map.getStyle().sources['weather-field-src'].url;
+              await img.decode();
+              const ctx = document.createElement('canvas').getContext('2d');
+              ctx.drawImage(img, 0, 0);
+              return ctx.getImageData(0,0,1,1).data.toString() !==
+                ctx.getImageData(img.width-1,img.height-1,1,1).data.toString();
+            };
+            return await pixelsDiffer(-30,-29) && !(await pixelsDiffer(-30,-30));
+          } finally {
+            S.weatherNodes = previous;
+            renderWeatherField();
+          }
+        })()""")
+
         # 6. Проверяем попап: отправляем событие клика на точку сетки (Москва)
         popup = await js("""(async () => {
           const f = S.map.getSource('grid-src')._data.features.find(x => x.properties.id === 'yakutsk');

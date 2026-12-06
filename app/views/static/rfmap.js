@@ -228,6 +228,18 @@ function numericStops(scale, samples) {
   });
 }
 
+let fieldRevision = 0;
+function updateFieldImage(url) {
+  const revision = ++fieldRevision;
+  const source = S.map.getSource('weather-field-src');
+  const upload = () => {
+    if (revision !== fieldRevision) return;
+    if (source.loaded()) source.updateImage({url});
+    else source.once('data', () => requestAnimationFrame(upload));
+  };
+  upload();
+}
+
 function renderWeatherField() {
   const metric = el('weatherMetric').value;
   const scale = WEATHER_SCALES[metric];
@@ -282,11 +294,14 @@ function renderWeatherField() {
     }
     ctx.putImageData(image, 0, 0);
   }
-  S.map.getSource('weather-field-src').updateImage({url: canvas.toDataURL()});
+  updateFieldImage(canvas.toDataURL());
   const covered = samples.length >= 2;
   el('weatherCoverage').textContent = covered
     ? `Оценка между узлами прогноза · узлов с данными: ${samples.length} из ${S.weatherNodes.length}${S.weatherStale ? ' · устаревший кэш' : ''}`
     : 'Для заливки недостаточно данных';
+  if (covered && metric === 'risk' && samples.every(node => node.level === samples[0].level)) {
+    el('weatherCoverage').textContent += ` · Во всех узлах: ${LEVEL_RU[samples[0].level].toLowerCase()}`;
+  }
   el('rfStatus').textContent = covered ? 'Погода загружена' : 'Неполные данные о погоде';
 }
 

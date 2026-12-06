@@ -62,6 +62,13 @@
   <h2>🗺 Погода зоны доставки</h2>
   <div class="tabbar"><a href="/dispatcher">← кабинет диспетчера</a></div>
 
+  <div class="layer-ctl"><label for="weatherMetric">Цвет карты</label>
+    <select id="weatherMetric">
+      <option value="risk">Риск для БАС</option>
+      <option value="wind">Ветер на 10 м</option>
+      <option value="temperature" selected>Температура</option>
+    </select></div>
+
   <h3>БАС и груз</h3>
   <div class="layer-ctl"><label>Аппарат</label>
     <select id="uasSelect"></select></div>
@@ -79,12 +86,6 @@
     <input type="checkbox" id="lyrMetar" checked></div>
   <div class="layer-ctl"><label for="lyrWeather">Погода по территории</label>
     <input type="checkbox" id="lyrWeather" checked></div>
-  <div class="layer-ctl"><label for="weatherMetric">Заливка</label>
-    <select id="weatherMetric">
-      <option value="risk">Риск для БАС</option>
-      <option value="wind">Ветер на 10 м</option>
-      <option value="temperature" selected>Температура</option>
-    </select></div>
   <div class="layer-ctl"><label>Города-ориентиры</label>
     <input type="checkbox" id="lyrCities" checked></div>
   <div class="layer-ctl"><label>Зоны оценки (по клику)</label>
