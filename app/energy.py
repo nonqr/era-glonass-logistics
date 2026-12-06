@@ -52,8 +52,8 @@ DEMO_UAS: dict[str, UASProfile] = {
 
 DEMO_UAS["demo-winter-3kg"] = replace(
     DEMO_UAS["demo-quadcopter-3kg"],
-    model="Зимний демо-коптер · от −35 до +45 °C",
-    temp_range_c=(-35, 45),
+    model="Зимний демо-коптер",
+    temp_range_c=(-40, 45),
 )
 
 

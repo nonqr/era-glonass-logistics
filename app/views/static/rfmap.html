@@ -70,8 +70,9 @@
     </select></div>
 
   <h3>БАС и груз</h3>
-  <div class="layer-ctl"><label>Аппарат</label>
-    <select id="uasSelect"></select></div>
+  <div class="layer-ctl"><label for="uasSelect">Аппарат</label>
+    <select id="uasSelect" aria-describedby="uasTemperature"></select></div>
+  <div class="src-note" id="uasTemperature"></div>
   <div class="layer-ctl"><label>Груз, кг</label>
     <input type="number" id="payloadKg" value="1.0" min="0" step="0.5" style="width:64px"></div>
 

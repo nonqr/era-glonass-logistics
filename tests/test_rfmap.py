@@ -304,8 +304,9 @@ def test_winter_profile_limit_and_legacy_wind_units():
     def level(temp):
         return assess_zone(winter, 0, airspace={}, temp_c=temp, wind_mps=2,
                            gust_mps=3, visibility_m=10000, weather_code=0).level
-    assert level(-30) != "red"
-    assert level(-36) == "red"
+    assert level(-36) == "yellow"
+    assert level(-40) != "red"
+    assert level(-41) == "red"
     old = {"wind_speed_10m": 3.6, "wind_gusts_10m": [7.2, None]}
     units = dict.fromkeys(old, "km/h")
     assert _metric_wind(old, units) == {"wind_speed_10m": 1.0, "wind_gusts_10m": [2.0, None]}

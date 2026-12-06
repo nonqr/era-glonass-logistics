@@ -155,6 +155,15 @@ async function loadUAS() {
   const sel = el('uasSelect');
   sel.innerHTML = S.uas.map(u => `<option value="${esc(u.id)}">${esc(u.model)}</option>`).join('');
   if (S.uas.some(u => u.id === 'demo-winter-3kg')) sel.value = 'demo-winter-3kg';
+  showUasTemperature();
+}
+
+function showUasTemperature() {
+  const range = S.uas.find(u => u.id === el('uasSelect').value)?.temp_range_c;
+  const signed = value => value < 0 ? '−' + Math.abs(value) : '+' + value;
+  el('uasTemperature').textContent = range
+    ? `Диапазон в демомодели: ${signed(range[0])}…${signed(range[1])} °C`
+    : '';
 }
 
 async function loadMETAR() {
@@ -533,7 +542,10 @@ el('calcRoute').onclick = async () => {
 });
 
 // Перезагрузить сетку при смене БАС
-el('uasSelect').addEventListener('change', () => loadWeatherGrid());
+el('uasSelect').addEventListener('change', () => {
+  showUasTemperature();
+  loadWeatherGrid();
+});
 el('payloadKg').addEventListener('change', () => loadWeatherGrid());
 
 // Старт
