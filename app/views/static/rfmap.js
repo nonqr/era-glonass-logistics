@@ -85,7 +85,7 @@ async function initMap() {
       coordinates: [[west, north], [east, north], [east, south], [west, south]],
     });
     map.addLayer({id:'weather-field', type:'raster', source:'weather-field-src',
-      paint:{'raster-fade-duration':0, 'raster-opacity':0.36}});
+      paint:{'raster-fade-duration':0, 'raster-opacity':0.5}});
 
     // Слои
     map.addLayer({id:'route-line', type:'line', source:'route-src',
@@ -154,6 +154,7 @@ async function loadUAS() {
   S.uas = r.profiles || [];
   const sel = el('uasSelect');
   sel.innerHTML = S.uas.map(u => `<option value="${esc(u.id)}">${esc(u.model)}</option>`).join('');
+  if (S.uas.some(u => u.id === 'demo-winter-3kg')) sel.value = 'demo-winter-3kg';
 }
 
 async function loadMETAR() {
@@ -193,7 +194,6 @@ async function loadWeatherGrid() {
   }));
   if (revision !== weatherRevision) return;
   S.weatherGrid = cities;
-  renderWeatherGrid(cities);
   S.weatherNodes = local
     ? cities.map(pt => ({...pt, current: pt.weather?.current, level: pt.assess?.level}))
     : batch.nodes;
@@ -207,23 +207,49 @@ const WEATHER_SCALES = {
     value: node => ['green', 'yellow', 'orange', 'red'].indexOf(node.level),
   },
   wind: {
-    stops: [[0, '#178586', '0 м/с'], [5, '#d6a11b', '5 м/с'], [10, '#d55e24', '10 м/с'], [15, '#c3283a', '15+ м/с']],
+    colors: ['#016e75','#74d5ba','#ffd149','#ac3434'], unit: 'м/с', label: 'Ветер',
     value: node => node.current?.wind_speed_10m,
   },
   temperature: {
-    stops: [[-35, '#26368c', '−35 °C'], [-20, '#2975bf', '−20 °C'], [0, '#6e9a98', '0 °C'], [20, '#ce7832', '+20 °C']],
+    colors: ['#44329c','#307cc4','#42c1cc','#fff0a1'], unit: '°C', label: 'Температура',
     value: node => node.current?.temperature_2m,
   },
 };
+
+function numericStops(scale, samples) {
+  if (!samples.length) return [];
+  const values = samples.map(node => node.value);
+  const min = Math.min(...values), max = Math.max(...values);
+  const label = value => value.toLocaleString('ru', {maximumFractionDigits: 2}) + ' ' + scale.unit;
+  if (max === min) return [[min, scale.colors[1], label(min)]];
+  return scale.colors.map((color, i) => {
+    const value = min + (max - min) * i / (scale.colors.length - 1);
+    return [value, color, label(value)];
+  });
+}
+
 function renderWeatherField() {
-  const scale = WEATHER_SCALES[el('weatherMetric').value];
-  const stops = scale.stops.map(([value, hex]) => ({
+  const metric = el('weatherMetric').value;
+  const scale = WEATHER_SCALES[metric];
+  const samples = S.weatherNodes.map(node => ({...node, value: scale.value(node)})).filter(node =>
+    Number.isFinite(node.value) && (metric !== 'risk' || node.value >= 0));
+  const legend = scale.stops || numericStops(scale, samples);
+  const stops = legend.map(([value, hex]) => ({
     value, rgb: hex.slice(1).match(/../g).map(channel => parseInt(channel, 16)),
   }));
-  const samples = S.weatherNodes.map(node => ({...node, value: scale.value(node)})).filter(node =>
-    Number.isFinite(node.value) && (scale !== WEATHER_SCALES.risk || node.value >= 0));
-  el('weatherLegend').innerHTML = scale.stops.map(([, color, label]) =>
-    `<span><i class="sq" style="background:${color}"></i>${label}</span>`).join('');
+  el('weatherLegend').innerHTML = metric === 'risk'
+    ? legend.map(([, color, label]) => `<span><i class="sq" style="background:${color}"></i>${label}</span>`).join('')
+    : legend.length ? `<b>${scale.label}</b><div class="weather-ramp"><span>${legend[0][2]}</span>
+        <i style="background:${legend.length === 1 ? legend[0][1] : 'linear-gradient(90deg,' + legend.map(stop => stop[1]).join(',') + ')'}"></i>
+        <span>${legend.length === 1 ? 'одинаково по зоне' : legend.at(-1)[2]}</span></div>` : '';
+  // Цвет и подпись маркера относятся к показателю, выбранному для заливки.
+  const entries = S.weatherGrid || [];
+  const expr = ['interpolate', ['linear'], ['get','metric']];
+  for (const [value, color] of legend) expr.push(value, color);
+  const pointColor = metric === 'risk' ? ['get','color'] : legend.length < 2 ? legend[0]?.[1] || LEVEL_COLOR.gray : expr;
+  S.map.setPaintProperty('grid-circles','circle-color', ['case',['has','metric'], pointColor, LEVEL_COLOR.gray]);
+  S.map.setPaintProperty('grid-circles','circle-stroke-color','#fff');
+  renderWeatherGrid(entries, metric);
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 128;
   const ctx = canvas.getContext('2d');
@@ -244,9 +270,9 @@ function renderWeatherField() {
           valueSum += weight * sample.value;
         }
         const value = Math.max(stops[0].value, Math.min(stops.at(-1).value, valueSum / weightSum));
-        const hi = stops.findIndex((stop, i) => i > 0 && value <= stop.value);
-        const low = stops[hi - 1], high = stops[hi];
-        const mix = (value - low.value) / (high.value - low.value);
+        const hi = stops.length === 1 ? 0 : stops.findIndex((stop, i) => i > 0 && value <= stop.value);
+        const low = stops[Math.max(0, hi - 1)], high = stops[hi];
+        const mix = high === low ? 0 : (value - low.value) / (high.value - low.value);
         const offset = (y * canvas.width + x) * 4;
         for (let channel = 0; channel < 3; channel++) {
           image.data[offset + channel] = low.rgb[channel] + (high.rgb[channel] - low.rgb[channel]) * mix;
@@ -291,17 +317,21 @@ function weatherLine(w) {
   return [t, spd, wx].filter(Boolean).join(' ');
 }
 
-function renderWeatherGrid(pts) {
+function renderWeatherGrid(pts, metric) {
   const features = pts.map(pt => {
     const level = pt.assess?.level || 'gray';
-    const color = LEVEL_COLOR[level] || '#74839f';
+    const color = LEVEL_COLOR[level] || LEVEL_COLOR.gray;
+    const scale = WEATHER_SCALES[metric];
+    const value = scale.value({level, current: pt.weather?.current});
     return {
       type: 'Feature',
       geometry: {type: 'Point', coordinates: [pt.lng, pt.lat]},
       properties: {
         id: pt.id, label: pt.label, color,
         level, level_ru: LEVEL_RU[level] || level,
-        weather_line: weatherLine(pt.weather),
+        ...(Number.isFinite(value) && (metric !== 'risk' || value >= 0) ? {metric: value} : {}),
+        weather_line: metric === 'risk' ? weatherLine(pt.weather) :
+          Number.isFinite(value) ? value.toLocaleString('ru', {maximumFractionDigits: 1}) + ' ' + scale.unit : 'Нет данных',
         weather: JSON.stringify(pt.weather?.current || {}),
         hard_blocks: JSON.stringify(pt.assess?.hard_blocks || []),
         warnings: JSON.stringify(pt.assess?.warnings || []),

@@ -24,12 +24,12 @@ select,input[type=range],.sidebar select,#tab-reliability input{width:100%}
 canvas{width:100%;height:100%;display:block}
 .map-legend{position:absolute;bottom:10px;right:10px;background:var(--surface);border:1px solid var(--border-strong);border-radius:var(--r-md);padding:8px 12px;font-size:var(--fs-xs);line-height:1.6;color:var(--text-2)}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:middle}
-.kpi-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--s-3);margin-bottom:var(--s-3)}
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:var(--s-3);margin-bottom:var(--s-3)}
 .kpi-box{background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--primary);border-radius:var(--r-md);padding:10px 14px;box-shadow:var(--shadow-1);min-width:0}
 .kpi-box:nth-child(1){border-left-color:var(--ok)}.kpi-box:nth-child(2){border-left-color:var(--ok)}
 .kpi-box:nth-child(5){border-left-color:var(--navy-700)}.kpi-box:nth-child(6){border-left-color:var(--neutral)}
 .kpi-val{font-size:clamp(18px,1.55vw,28px);font-weight:750;color:var(--navy-900);line-height:1.15;font-variant-numeric:tabular-nums;white-space:nowrap}
-.kpi-label{font-size:var(--fs-xs);color:var(--text-3);font-weight:700;text-transform:uppercase;letter-spacing:.03em;margin-bottom:2px}
+.kpi-label{overflow-wrap:anywhere;font-size:var(--fs-xs);color:var(--text-3);font-weight:700;text-transform:uppercase;letter-spacing:.03em;margin-bottom:2px}
 .kpi-unit{font-size:var(--fs-xs);color:var(--text-2);margin-top:2px}
 .ablation-bar{display:flex;align-items:center;gap:8px;margin-bottom:5px}
 .bar-wrap{flex:1;background:var(--neutral-bg);border-radius:4px;height:14px;overflow:hidden}
@@ -155,7 +155,7 @@ button.btn{width:100%;margin-top:6px;padding:8px 16px}
 
     <div class="card" style="margin-top:12px">
       <h2>Выбранные порты и парк</h2>
-      <div id="portsResult">Запустите оптимизатор</div>
+      <div id="portsResult">Выберите бюджет и запустите оптимизатор. Здесь появятся дронопорты и парк, которые модель предлагает для обслуживания спроса.</div>
     </div>
 
     <div class="card" id="exclCard" style="display:none">

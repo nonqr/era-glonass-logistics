@@ -148,6 +148,9 @@ async def browser_part(target, url, users, own):
         for tab in ("supplier", "layers", "queue"):
             await js(f"document.querySelector('[data-tab={tab}]').click()")
             await until(f"document.getElementById('{tab}').classList.contains('active')", 20, .1)
+            assert await js(f"document.getElementById('{tab}').scrollHeight <= document.getElementById('{tab}').clientHeight + 1")
+        assert await js("Math.abs(document.querySelector('#panel').getBoundingClientRect().bottom - "
+                        "document.querySelector('#analytics').getBoundingClientRect().bottom) < 2")
         # диспетчер видит заявки обоих поставщиков
         for supplier in ("SUP-1", "SUP-2"):
             request = own[supplier][0]

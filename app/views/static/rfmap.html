@@ -20,7 +20,7 @@
 .zone-legend{position:absolute;bottom:var(--s-3);left:calc(340px + 2 * var(--s-3) + 6px);right:var(--s-3);width:max-content;max-width:calc(100% - 364px);background:var(--surface);border:1px solid var(--border-strong);border-radius:var(--r-md);padding:7px 12px;z-index:10;font-size:var(--fs-xs);display:flex;gap:12px;align-items:center;flex-wrap:wrap;box-shadow:var(--shadow-1);color:var(--text-2)}
 .zone-legend[hidden]{display:none}
 #weatherLegend{display:flex;flex-wrap:wrap;gap:4px 12px}
-.zone-legend small{flex-basis:100%}
+.weather-ramp{display:flex;align-items:center;gap:10px;font-variant-numeric:tabular-nums}.weather-ramp i{display:block;width:clamp(68px,10vw,160px);height:10px;border-radius:5px}.zone-legend small{flex-basis:100%}
 .zone-legend .sq{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:middle}
 .card-result{background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);padding:8px 10px;margin-top:8px;font-size:var(--fs-sm)}
 .level-green{color:var(--ok);font-weight:700}.level-yellow{color:var(--warn);font-weight:700}
@@ -77,13 +77,13 @@
   <h3>Слои</h3>
   <div class="layer-ctl"><label>METAR (наблюдения)</label>
     <input type="checkbox" id="lyrMetar" checked></div>
-  <div class="layer-ctl"><label for="lyrWeather">Погодный риск по зоне</label>
+  <div class="layer-ctl"><label for="lyrWeather">Погода по территории</label>
     <input type="checkbox" id="lyrWeather" checked></div>
   <div class="layer-ctl"><label for="weatherMetric">Заливка</label>
     <select id="weatherMetric">
       <option value="risk">Риск для БАС</option>
       <option value="wind">Ветер на 10 м</option>
-      <option value="temperature">Температура</option>
+      <option value="temperature" selected>Температура</option>
     </select></div>
   <div class="layer-ctl"><label>Города-ориентиры</label>
     <input type="checkbox" id="lyrCities" checked></div>

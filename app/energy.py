@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import List, Optional, Tuple
 
 
@@ -49,6 +49,12 @@ DEMO_UAS: dict[str, UASProfile] = {
         ip_rating="IP44", min_visibility_m=600, max_range_m=35000, reserve_pct=20,
     ),
 }
+
+DEMO_UAS["demo-winter-3kg"] = replace(
+    DEMO_UAS["demo-quadcopter-3kg"],
+    model="Зимний демо-коптер · от −35 до +45 °C",
+    temp_range_c=(-35, 45),
+)
 
 
 def _air_density(temp_c: float, pressure_hpa: float, humidity_pct: float = 60) -> float:

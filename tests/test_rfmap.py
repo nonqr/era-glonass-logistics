@@ -295,3 +295,18 @@ def test_rf_page_accessible(rf_client):
     r = rf_client.get("/rfmap")
     assert r.status_code == 200
     assert "rfmap.js" in r.text
+
+
+def test_winter_profile_limit_and_legacy_wind_units():
+    from app.weather import _metric_wind
+
+    winter = DEMO_UAS["demo-winter-3kg"]
+    def level(temp):
+        return assess_zone(winter, 0, airspace={}, temp_c=temp, wind_mps=2,
+                           gust_mps=3, visibility_m=10000, weather_code=0).level
+    assert level(-30) != "red"
+    assert level(-36) == "red"
+    old = {"wind_speed_10m": 3.6, "wind_gusts_10m": [7.2, None]}
+    units = dict.fromkeys(old, "km/h")
+    assert _metric_wind(old, units) == {"wind_speed_10m": 1.0, "wind_gusts_10m": [2.0, None]}
+    assert _metric_wind(old, dict.fromkeys(old, "m/s")) == old

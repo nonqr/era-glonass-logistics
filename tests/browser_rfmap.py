@@ -80,8 +80,10 @@ async def run_rfmap_scenario(target, url, password):
         await js("el('lyrWeather').click()")
         assert await js("S.map.getLayoutProperty('weather-field', 'visibility')") == "visible"
 
+        assert await js("el('weatherMetric').value === 'temperature' && el('weatherLegend').textContent.includes('°C')")
+        assert await js("el('uasSelect').value === 'demo-winter-3kg'")
         await js("el('weatherMetric').value = 'wind'; el('weatherMetric').dispatchEvent(new Event('change'))")
-        assert await js("el('weatherLegend').textContent.includes('15+ м/с')")
+        assert await js("el('weatherLegend').textContent.includes('м/с')")
         await until("S.map.isSourceLoaded('weather-field-src')")
 
         # 6. Проверяем попап: отправляем событие клика на точку сетки (Москва)

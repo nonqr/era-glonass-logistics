@@ -96,6 +96,20 @@ HOURLY_VARS = ("wind_speed_10m,wind_direction_10m,temperature_2m,precipitation,"
                "freezing_level_height")
 
 
+def _metric_wind(data: dict, units: dict) -> dict:
+    """Данные старого кэша Open-Meteo содержат ветер в км/ч."""
+    converted = dict(data)
+    for key in ("wind_speed_10m", "wind_gusts_10m"):
+        if units.get(key) != "km/h" or data.get(key) is None:
+            continue
+        values = data[key]
+        if isinstance(values, list):
+            converted[key] = [None if v is None else v / 3.6 for v in values]
+        else:
+            converted[key] = values / 3.6
+    return converted
+
+
 def open_meteo_points(points: List[Tuple[float, float]]) -> dict:
     """Текущая погода и почасовой прогноз для набора точек (один запрос).
 
@@ -109,7 +123,7 @@ def open_meteo_points(points: List[Tuple[float, float]]) -> dict:
         r = requests.get(
             "https://api.open-meteo.com/v1/forecast",
             params={"latitude": lats, "longitude": lngs, "timezone": "UTC",
-                    "forecast_days": 2, "current": CURRENT_VARS, "hourly": HOURLY_VARS},
+                    "forecast_days": 2, "wind_speed_unit": "ms", "current": CURRENT_VARS, "hourly": HOURLY_VARS},
             timeout=20, headers={"User-Agent": USER_AGENT})
         r.raise_for_status()
         return r.json()
@@ -122,11 +136,11 @@ def open_meteo_points(points: List[Tuple[float, float]]) -> dict:
     raw = data.get("_data", data) if isinstance(data, dict) else data
     items = raw if isinstance(raw, list) else [raw]
     for i, item in enumerate(items):
-        cur = item.get("current", {})
+        cur = _metric_wind(item.get("current", {}), item.get("current_units", {}))
         out["points"][i] = {
             "lat": points[i][0], "lng": points[i][1],
             "current": cur,
-            "hourly": item.get("hourly", {}),
+            "hourly": _metric_wind(item.get("hourly", {}), item.get("hourly_units", {})),
             "elevation_m": item.get("elevation"),
         }
     out["fetched_at_utc"] = items[0].get("current", {}).get("time", "")
