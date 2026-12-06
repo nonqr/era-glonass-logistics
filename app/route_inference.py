@@ -38,21 +38,38 @@ class RouteWeatherModel:
         self.archive = bundle / "archive_example.json"
 
     def score(self, waypoints, departure_utc, speed_kmh, decision_utc=None):
+        return self.score_candidates([waypoints], departure_utc, speed_kmh, decision_utc)[0]
+
+    def score_candidates(self, routes, departure_utc, speed_kmh, decision_utc=None, *, weather_source=None):
         now = pd.Timestamp.now(tz="UTC")
         decision = now if decision_utc is None else utc(decision_utc)
         departure = utc(departure_utc)
         if decision > now or departure < decision:
             raise ValueError("Момент решения должен быть в прошлом или настоящем и предшествовать вылету.")
-        points, offsets = sample_route(waypoints)
-        times = weather_times(departure, offsets, speed_kmh)
         issue = available_issue(decision)
-        arrival = departure + timedelta(hours=offsets[-1] / speed_kmh)
-        if arrival >= issue + timedelta(hours=FORECAST_HOURS):
+        sampled = [sample_route(route) for route in routes]
+        times = [weather_times(departure, offsets, speed_kmh) for _, offsets in sampled]
+        arrivals = [departure + timedelta(hours=offsets[-1] / speed_kmh) for _, offsets in sampled]
+        if max(arrivals) >= issue + timedelta(hours=FORECAST_HOURS):
             raise ValueError("Маршрут выходит за 48-часовой горизонт прогона IFS.")
 
+        locations = sorted({point for points, _ in sampled for point in points})
+        if weather_source is not None:
+            forecasts = weather_source(locations, issue)
+        else:
+            forecasts = self._forecasts(locations, issue)
+        return [
+            self._score_sample(points, offsets, route_times, forecasts, speed_kmh, departure, issue, arrival)
+            for (points, offsets), route_times, arrival in zip(sampled, times, arrivals, strict=True)
+        ]
+
+    def _forecasts(self, locations, issue):
         forecasts = {}
-        for batch in batches(sorted(set(points)), POINTS_PER_REQUEST):
+        for batch in batches(locations, POINTS_PER_REQUEST):
             forecasts.update(fetch_weather(batch, issue, self.cache, self.archive))
+        return forecasts
+
+    def _score_sample(self, points, offsets, times, forecasts, speed_kmh, departure, issue, arrival):
         values = route_values(forecasts, points, times)
         features = route_features(values, points, offsets, departure, issue, speed_kmh)
         inputs = pd.DataFrame([features], columns=FEATURES)

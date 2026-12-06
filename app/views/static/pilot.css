@@ -71,6 +71,18 @@ body.atlas-app {overflow:auto;color:var(--ink);background:var(--bg)}
 .route-options {display:flex;gap:4px;padding:4px;border-radius:8px;background:#edf2f2}
 .route-options button {flex:auto;background:transparent;color:#354d59;border:0;padding:8px 14px;min-height:42px;border-radius:6px;font-size:16px;font-weight:650}
 .route-options button[aria-pressed=true] {background:#214757;color:white}
+.route-options button:disabled {opacity:.55}
+.route-options button span {display:block;font-size:13px;font-variant-numeric:tabular-nums}
+#pilot [hidden] {display:none}
+.pilot-weather {display:block;margin-bottom:6px;font-size:15px;font-weight:650}
+#pilot-weather {width:100%;min-height:42px;padding:8px 10px;border:1px solid #aac0c7;border-radius:8px;color:var(--ink);background:white;font:inherit}
+#pilot-status:not(:empty) {margin:12px 0;color:#526773;font-size:15px}
+.pilot-assessment {margin-top:14px;padding:12px 14px;border:1px solid #c9dfe8;border-radius:10px;background:#eff7fa}
+#pilot-choice,#pilot-risk {display:block}
+#pilot-choice {font-size:18px;color:#175776}
+#pilot-risk,.pilot-assessment p {margin:4px 0 0;font-size:15px;line-height:1.35}
+#pilot-training {color:#765016;font-size:14px}
+#pilot-training:empty {display:none}
 .destination,.ticket-note {color:#526773;line-height:1.45}.destination {margin:13px 0;font-size:16px}
 .ticket-result {display:block;background:#e8f4ed;border-radius:10px;margin-top:16px;padding:12px 14px;color:#174e3c}
 .ticket-result strong {display:block;font-size:clamp(22px,2.1vw,32px);line-height:1.18}

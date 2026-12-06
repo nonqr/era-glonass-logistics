@@ -9,22 +9,20 @@
     { address: "ул. Ленина, 70А", x: 82, y: 62, paths: ["M180 280 C295 282 378 314 487 313 S704 294 820 310", "M180 280 C258 298 328 366 406 374 S559 336 636 325 S758 296 820 310"] },
     { address: "квартал Магистральный, 1", x: 67, y: 77, paths: ["M180 280 C288 291 350 321 434 344 S575 373 670 385", "M180 280 C257 310 316 398 401 414 S559 401 670 385"] },
   ];
-  const options = [
-    { label: "Напрямую", departure: 14 * 60 + 30, flight: 28 },
-    { label: "В обход", departure: 13 * 60 + 40, flight: 31 },
-  ];
-  const deadline = 14 * 60 + 20;
+  const options = ["Напрямую", "В обход"];
   const handover = 6;
-  const clock = value => Math.floor(value / 60) + ":" + String(value % 60).padStart(2, "0");
+  const clock = value => String(Math.floor(value / 60) % 24).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0");
+  const percent = new Intl.NumberFormat("ru-RU", { style: "percent", maximumFractionDigits: 2 });
+  const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
   let destination = 0;
-  let variant = 1;
+  let recommendation, variant, pending;
 
   host.innerHTML = `<header class="atlas-title"><div><h1>Якутск <span>→</span> Нижний Бестях</h1></div></header>
   <div class="atlas-layout">
     <section class="atlas-map" aria-label="Схема сети доставки">
       <div class="atlas-map-head">
         <h2>Карта рейса</h2>
-        <div class="route-options" role="group" aria-label="Вариант рейса">${options.map((o,i)=>`<button type="button" data-route="${i}">${o.label}</button>`).join("")}</div>
+        <div class="route-options" role="group" aria-label="Вариант рейса">${options.map((label, i) => `<button type="button" data-route="${i}" disabled>${label}<span></span></button>`).join("")}</div>
         <a href="/rfmap">Погода <span aria-hidden="true">↗</span></a>
       </div>
     <div class="terrain"><span class="map-key">1 центр · 4 ПВЗ</span>
@@ -62,23 +60,41 @@
     <section class="waybill" aria-labelledby="point-address">
       <p class="waybill-kicker">Пункт выдачи <b id="ticket-id"></b></p>
       <h2 id="point-address"></h2>
-      <div class="ticket-result"><strong id="ticket-margin"></strong><p>Выдать до <b>${clock(deadline)}</b></p></div>
+      <label class="pilot-weather" for="pilot-weather">Условия для расчёта</label>
+      <select id="pilot-weather">
+        <option value="gusts">Демо · порывы на прямом пути</option>
+        <option value="snow">Демо · снег на обходном пути</option>
+        <option value="forecast">Текущий прогноз IFS</option>
+      </select>
+      <div id="pilot-status" role="status"></div>
+      <button type="button" id="pilot-retry" hidden>Повторить расчёт</button>
+      <div class="pilot-assessment" hidden>
+        <strong id="pilot-choice"></strong>
+        <span id="pilot-risk"></span>
+        <p id="pilot-factors"></p>
+        <p id="pilot-training"></p>
+      </div>
+      <div class="ticket-result" hidden><strong id="ticket-margin"></strong><p>Выдать до <b id="ticket-deadline"></b></p></div>
       <p class="destination" id="route-note"></p>
-      <p class="ticket-note">Демонстрационный рейс. Участие ПВЗ уточняется у РВБ.</p>
+      <p class="ticket-note">Схема пилота. Время указано по Якутску.</p>
     </section>
   </div>`;
   const guide = host.querySelector(".flight-guide");
   const trace = host.querySelector(".flight-trace");
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const referenceLengths = points[0].paths.map(path => {
-    trace.setAttribute("d", path);
-    return trace.getTotalLength();
-  });
   const drone = host.querySelector(".aircraft");
   const progress = host.querySelector("#elapsed");
   const time = host.querySelector("#flight-clock");
   const phase = host.querySelector("#phase");
-  let length, flight, elapsed = 0, started = 0, frame = 0, running = false;
+  const weather = host.querySelector("#pilot-weather");
+  const status = host.querySelector("#pilot-status");
+  const retry = host.querySelector("#pilot-retry");
+  const assessment = host.querySelector(".pilot-assessment");
+  const ticket = host.querySelector(".ticket-result");
+  const buttons = [...host.querySelectorAll("[data-route]")];
+  const waypointButtons = [...host.querySelectorAll("[data-point]")];
+  const write = (id, value) => { host.querySelector("#" + id).textContent = value; };
+  let length, flight, departure, elapsed = 0, started = 0, frame = 0, running = false;
   const previewDuration = 2100;
 
   let crossing = 0;
@@ -91,13 +107,13 @@
     drone.style.top = pos.y / 5 + "%";
     trace.style.strokeDashoffset = 1 - fraction;
     progress.value = elapsed / total;
-    time.textContent = clock(options[variant].departure + Math.floor(elapsed));
+    time.textContent = clock(departure + Math.floor(elapsed));
     const step = elapsed >= total ? 3 : elapsed >= flight ? 2 : fraction >= crossing ? 1 : 0;
     for (let i = 0; i < legs.children.length; i++) {
       legs.children[i].classList.toggle("reached", elapsed > 0 && i <= step);
     }
     const status = elapsed >= total ? "Груз передан" : elapsed >= flight ? "Передача в ПВЗ" :
-      elapsed === 0 ? "Выберите ПВЗ или маршрут" : step === 0 ? "Вылет из Якутска" :
+      step === 0 ? "Вылет из Якутска" :
       fraction < crossing + .15 ? "Пересечение Лены" : "Подход к ПВЗ";
     if (phase.textContent !== status) phase.textContent = status;
     drone.classList.toggle("flying", running && elapsed < flight);
@@ -110,17 +126,20 @@
     render();
     if (running) frame = requestAnimationFrame(tick);
   }
-  function update(preview = false) {
+  function showRoute() {
     cancelAnimationFrame(frame);
     running = false;
     elapsed = 0;
-    const route=options[variant], point=points[destination];
-    const path = point.paths[variant];
+    const route = recommendation.variants[variant];
+    const path = points[destination].paths[variant];
     guide.setAttribute("d", path);
     trace.setAttribute("d", path);
     length = trace.getTotalLength();
+    drone.hidden = false;
     if (!motion.matches) guide.animate([{opacity:0},{opacity:1}],{duration:450});
-    flight = Math.round(route.flight * length / referenceLengths[variant]);
+    flight = route.flight_minutes;
+    const [hour, minute] = recommendation.departure_local.split(":").map(Number);
+    departure = hour * 60 + minute;
     // Ищем середину переправы на выбранной геометрии схемы.
     const shore = guide.ownerSVGElement.querySelector(".river");
     let first = -1, last = -1;
@@ -131,36 +150,103 @@
       }
     }
     crossing = first < 0 ? .5 : (first + last) / 200;
-    const arrival = route.departure + flight + handover;
-    const margin=deadline-arrival;
-    host.querySelector("#point-address").textContent=point.address;
-    host.querySelector("#ticket-id").textContent="ПВЗ " + String(destination+1).padStart(2,"0");
-    host.querySelector("#route-note").textContent=flight + " мин в полёте · " + handover + " мин на передачу";
-    host.querySelector("#ticket-start").textContent=clock(route.departure);
-    host.querySelector("#ticket-crossing").textContent = clock(route.departure + Math.round(flight * crossing));
-    host.querySelector("#ticket-arrival").textContent = clock(arrival - handover);
-    host.querySelector("#ticket-end").textContent=clock(arrival);
-    const result=host.querySelector("#ticket-margin");
-    result.textContent=margin >= 0 ? "Запас " + margin + " мин" : "Опоздание на " + (-margin) + " мин";
-    result.parentElement.classList.toggle("late", margin < 0);
-    host.querySelectorAll("[data-point]").forEach((b,i)=>b.setAttribute("aria-pressed",String(i===destination)));
-    host.querySelectorAll("[data-route]").forEach((b,i)=>b.setAttribute("aria-pressed",String(i===variant)));
-    if (preview && motion.matches) {
+    const deadline = departure + 40;
+    const arrival = departure + flight + handover;
+    const margin = deadline - arrival;
+    const { gust_max_ms, temperature_min_c, precipitation_max_mm } = route.forecast_extremes;
+    write("pilot-choice", variant === recommendation.recommended ? "Выбор ArcticRisk" : "Альтернативный маршрут");
+    write("pilot-risk", percent.format(route.probability) + " · вероятность превышения погодных порогов");
+    write("pilot-factors", [`Порывы ${number.format(gust_max_ms)} м/с`, `от ${number.format(temperature_min_c)} °C`,
+      `${number.format(precipitation_max_mm)} мм осадков/ч`].join(" · "));
+    write("pilot-training", [
+      route.forecast_threshold_exceeded ? "Погодный порог превышен." : "",
+      route.outside_training_ranges.length ? "Параметры рейса выходят за диапазон обучения." : "",
+    ].filter(Boolean).join(" "));
+    assessment.hidden = false;
+    ticket.hidden = recommendation.scenario === "forecast";
+    write("ticket-deadline", clock(deadline));
+    write("ticket-margin", margin >= 0 ? "Запас " + margin + " мин" : "Опоздание на " + (-margin) + " мин");
+    ticket.classList.toggle("late", margin < 0);
+    write("route-note", number.format(route.distance_km) + " км · " + flight + " мин в полёте · " + handover + " мин на передачу");
+    write("ticket-start", clock(departure));
+    write("ticket-crossing", clock(departure + Math.round(flight * crossing)));
+    write("ticket-arrival", clock(arrival - handover));
+    write("ticket-end", clock(arrival));
+    buttons.forEach((button, index) => {
+      button.setAttribute("aria-pressed", String(index === variant));
+      button.querySelector("span").textContent = percent.format(recommendation.variants[index].probability);
+    });
+    if (motion.matches) {
       elapsed = flight + handover;
-    } else if (preview) {
+    } else {
       started = performance.now();
       running = true;
       frame = requestAnimationFrame(tick);
     }
     render();
   }
+
+  async function selectRoute() {
+    pending?.abort();
+    const request = new AbortController();
+    pending = request;
+    recommendation = null;
+    cancelAnimationFrame(frame);
+    drone.hidden = true;
+    guide.removeAttribute("d");
+    trace.removeAttribute("d");
+    phase.textContent = "Предпросмотр рейса";
+    time.textContent = "—";
+    progress.value = 0;
+    for (const leg of legs.children) {
+      leg.classList.remove("reached");
+      leg.querySelector("time").textContent = "—";
+    }
+    assessment.hidden = ticket.hidden = retry.hidden = true;
+    write("route-note", "");
+    write("point-address", points[destination].address);
+    write("ticket-id", "ПВЗ " + String(destination + 1).padStart(2, "0"));
+    waypointButtons.forEach((button, i) => button.setAttribute("aria-pressed", String(i === destination)));
+    buttons.forEach(button => {
+      button.disabled = true;
+      button.setAttribute("aria-pressed", "false");
+      button.querySelector("span").textContent = "";
+    });
+    status.textContent = "ArcticRisk сравнивает два маршрута…";
+    const params = new URLSearchParams({ destination: destination + 1, weather: weather.value });
+    try {
+      const response = await fetch("/api/pilot/route?" + params, { signal: request.signal, cache: "no-store" });
+      if (!response.ok) {
+        const { detail } = await response.json().catch(() => ({}));
+        throw new Error(typeof detail === "string" ? detail : "");
+      }
+      const result = await response.json();
+      if (pending !== request) return;
+      recommendation = result;
+      variant = result.recommended;
+      status.textContent = "";
+      buttons.forEach(button => { button.disabled = false; });
+      showRoute();
+    } catch (error) {
+      if (pending !== request) return;
+      status.textContent = error instanceof TypeError ? "Сервер расчёта недоступен." :
+        error.message || "Расчёт маршрута недоступен.";
+      retry.hidden = false;
+    }
+  }
+
   host.addEventListener("click", e => {
     const button = e.target.closest("button[data-point], button[data-route]");
     if (!button) return;
-    if (button.hasAttribute("data-point")) destination = Number(button.dataset.point);
-    else variant = Number(button.dataset.route);
-    update(true);
+    if (button.hasAttribute("data-point")) {
+      destination = Number(button.dataset.point);
+      selectRoute();
+    } else if (recommendation) {
+      variant = Number(button.dataset.route);
+      showRoute();
+    }
   });
-
-  update();
+  weather.addEventListener("change", selectRoute);
+  retry.addEventListener("click", selectRoute);
+  selectRoute();
 })();

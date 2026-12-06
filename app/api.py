@@ -27,6 +27,8 @@ from app.fixture import (
     FORECASTS, initial_requests, D1, HUB, P1,
 )
 from app.models import EventKind, RequestStatus
+from app.pilot_routes import PilotWeather, recommend_pilot_route
+from app.route_weather import WeatherUnavailable
 from app.service import DemoState
 
 _basic = HTTPBasic()
@@ -175,17 +177,31 @@ def route_weather_view():
     return FileResponse(STATIC_DIR / "route-weather.html")
 
 
-@app.post("/arcticrisk/routes/score", dependencies=[Depends(dispatcher)])
-def route_weather_score(query: RouteWeatherQuery, request: Request):
+def route_weather_model(request: Request):
     model = getattr(request.app.state, "route_weather", None)
     if model is None:
         raise HTTPException(503, "Модель метеориска маршрута не подключена")
-    from app.route_weather import WeatherUnavailable
+    return model
 
+
+@app.post("/arcticrisk/routes/score", dependencies=[Depends(dispatcher)])
+def route_weather_score(query: RouteWeatherQuery, model=Depends(route_weather_model)):
     try:
         return model.score(query.waypoints, query.departure_utc, query.speed_kmh, query.decision_utc)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
+    except WeatherUnavailable as error:
+        raise HTTPException(503, str(error)) from error
+
+
+@app.get("/api/pilot/route", dependencies=[Depends(dispatcher)])
+def pilot_route(
+    destination: int = Query(ge=1, le=4),
+    weather: PilotWeather = "gusts",
+    model=Depends(route_weather_model),
+):
+    try:
+        return recommend_pilot_route(model, destination, weather)
     except WeatherUnavailable as error:
         raise HTTPException(503, str(error)) from error
 
